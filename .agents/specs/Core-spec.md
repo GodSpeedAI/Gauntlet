@@ -537,6 +537,7 @@ review:
   max_critics: 4
 verification:
   prefer_deterministic: true
+  model_shadow: false                 # opt-in: record the model rung's verdict beside deterministic ones (§18.1); never decides
 sandbox:
   backend: $GAUNTLET_SANDBOX_BACKEND  # none | process | bwrap | seatbelt | mxc | microvm
   policy_dir: .gauntlet/policies      # one file per tier; irreversible MUST be absent
@@ -1102,6 +1103,8 @@ Prefer the simplest durable local substrate the environment already supports. A 
 Minimum durable records: runs · iterations · role invocations · reference versions · observations · comparisons · verification records · residuals · payments · settlements · failures · recovery events · candidate revisions · promotion decisions · escalations.
 
 `RunId`s are collision-resistant and lexicographically sortable (ULID).
+
+Two further append-only kinds exist only when `verification.model_shadow` is on: `model_judgment_observation@v1` (the model rung's verdict over a claim a deterministic rung already decided, with rationale, runner/model identity and prompt/input digests) and `judgment_label@v1` (the ground truth for one observation: written automatically as `deterministic:<instrument>` from a deterministic rung's decided PASS or FAIL, or by the owner via `gauntlet label`; one label per observation, never written by a model). Neither feeds verification, settlement, or the run outcome; both appear in the export.
 
 ### 18.2 Checkpoints
 

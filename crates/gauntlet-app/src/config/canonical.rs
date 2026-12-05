@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 use gauntlet_ports::json::{self, JsonValue};
 
+use crate::config::defaults;
 use crate::config::error::ConfigError;
 use crate::config::resolve::EffectiveConfig;
 
@@ -391,6 +392,25 @@ pub fn effective_tree(config: &EffectiveConfig) -> CanonValue {
         "prefer_deterministic".to_owned(),
         CanonValue::Bool(config.prefer_deterministic),
     );
+    // Emitted only when on: a default (off) configuration keeps the exact
+    // canonical bytes, and so the config fingerprint, it had before the key
+    // existed; an absent key parses as off.
+    if config.model_shadow {
+        verification.insert("model_shadow".to_owned(), CanonValue::Bool(true));
+    }
+    // Same rule for the shadow timings: only a non-default value is emitted.
+    if config.model_shadow_poll_interval_secs != defaults::MODEL_SHADOW_POLL_INTERVAL_SECS {
+        verification.insert(
+            "model_shadow_poll_interval_secs".to_owned(),
+            CanonValue::Uint(config.model_shadow_poll_interval_secs),
+        );
+    }
+    if config.model_shadow_window_secs != defaults::MODEL_SHADOW_WINDOW_SECS {
+        verification.insert(
+            "model_shadow_window_secs".to_owned(),
+            CanonValue::Uint(config.model_shadow_window_secs),
+        );
+    }
     root.insert("verification".to_owned(), CanonValue::Object(verification));
     let mut workspace = BTreeMap::new();
     workspace.insert(
@@ -537,6 +557,21 @@ impl EffectiveConfig {
             .get("prefer_deterministic")
             .and_then(|value| value.as_bool())
             .ok_or_else(wrong_shape)?;
+        // Absent means off; present must be a boolean — a malformed value
+        // is a wrong shape, never a silent `false`.
+        config.model_shadow = match verification.get("model_shadow") {
+            None => false,
+            Some(value) => value.as_bool().ok_or_else(wrong_shape)?,
+        };
+        config.model_shadow_poll_interval_secs =
+            match verification.get("model_shadow_poll_interval_secs") {
+                None => defaults::MODEL_SHADOW_POLL_INTERVAL_SECS,
+                Some(value) => value.as_u64().ok_or_else(wrong_shape)?,
+            };
+        config.model_shadow_window_secs = match verification.get("model_shadow_window_secs") {
+            None => defaults::MODEL_SHADOW_WINDOW_SECS,
+            Some(value) => value.as_u64().ok_or_else(wrong_shape)?,
+        };
         let sandbox = section(root, "sandbox")?;
         config.sandbox_backend = text_of(&sandbox, "backend")?;
         config.sandbox_policy_dir = text_of(&sandbox, "policy_dir")?;
@@ -664,6 +699,54 @@ mod tests {
         let text = config.to_canonical();
         let back = EffectiveConfig::from_canonical(&text).expect("round trip");
         assert_eq!(back, config);
+    }
+
+    #[test]
+    fn model_shadow_round_trips_and_a_default_config_keeps_its_canonical_bytes() {
+        let off = sample();
+        assert!(!off.to_canonical().contains("model_shadow"));
+        let mut on = sample();
+        on.model_shadow = true;
+        let text = on.to_canonical();
+        assert!(text.contains("\"model_shadow\": true"));
+        assert_eq!(EffectiveConfig::from_canonical(&text).expect("parses"), on);
+        assert_ne!(on.to_canonical(), off.to_canonical());
+    }
+
+    #[test]
+    fn a_non_boolean_model_shadow_is_a_wrong_shape_not_a_silent_false() {
+        let mut on = sample();
+        on.model_shadow = true;
+        let text = on
+            .to_canonical()
+            .replace("\"model_shadow\": true", "\"model_shadow\": \"yes\"");
+        assert!(text.contains("\"model_shadow\": \"yes\""));
+        assert!(EffectiveConfig::from_canonical(&text).is_err());
+    }
+
+    #[test]
+    fn model_shadow_timings_emit_only_when_non_default_and_reject_wrong_shapes() {
+        let base = sample();
+        assert!(!base.to_canonical().contains("model_shadow_"));
+        let mut set = sample();
+        set.model_shadow_poll_interval_secs += 1;
+        set.model_shadow_window_secs += 1;
+        let text = set.to_canonical();
+        let poll = format!(
+            "\"model_shadow_poll_interval_secs\": {}",
+            set.model_shadow_poll_interval_secs
+        );
+        let window = format!(
+            "\"model_shadow_window_secs\": {}",
+            set.model_shadow_window_secs
+        );
+        assert!(text.contains(&poll));
+        assert!(text.contains(&window));
+        assert_eq!(EffectiveConfig::from_canonical(&text).expect("parses"), set);
+        assert_ne!(text, base.to_canonical());
+        let bad = text.replace(&window, "\"model_shadow_window_secs\": \"soon\"");
+        assert!(bad.contains("\"soon\""));
+        assert!(EffectiveConfig::from_canonical(&bad).is_err());
     }
 
     #[test]

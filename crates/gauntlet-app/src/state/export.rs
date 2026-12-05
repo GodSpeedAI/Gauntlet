@@ -52,6 +52,11 @@ const GENERIC_KINDS: &[&str] = &[
     // this kind list predated the first composed run that actually settled,
     // so the omission surfaced only there).
     "correction_selection",
+    // Issue #46: the shadow model judgment and its ground-truth label —
+    // two append-only kinds that exist only when `verification.model_shadow`
+    // was on, so a run that never shadowed exports exactly as before.
+    "model_judgment_observation",
+    "judgment_label",
 ];
 
 /// Export failures — typed, carrying the 1-based line that caused them.
@@ -544,6 +549,18 @@ mod deterministic {
             canonical(),
             "the export is the canonical order, not the store's hand-over order"
         );
+    }
+
+    /// Issue #46: both shadow-judgment kinds are admitted by the export and
+    /// leave in the canonical order (generic kinds by kind, then sequence).
+    #[test]
+    fn shadow_judgment_records_are_exported() {
+        let observation = r#"{"record":"model_judgment_observation","seq":2,"at":7,"payload":{"observation_id":"mjo-1"}}"#;
+        let label =
+            r#"{"record":"judgment_label","seq":3,"at":8,"payload":{"observation_id":"mjo-1"}}"#;
+        let store = FlipFlopStore::new(vec![observation.to_owned(), label.to_owned()]);
+        let exported = export_run(&store, &run_id(), bound()).expect("both kinds are admitted");
+        assert_eq!(exported, format!("{label}\n{observation}"));
     }
 
     #[test]

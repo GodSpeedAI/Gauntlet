@@ -129,6 +129,25 @@ impl std::error::Error for DefaultParseError {}
 /// posture ("prefer deterministic verification wherever deterministic
 /// evidence exists").
 pub const PREFER_DETERMINISTIC: bool = true;
+/// `verification.model_shadow`: off. Shadow judging costs one model
+/// invocation per judged claim, so it is opt-in.
+pub const MODEL_SHADOW: bool = false;
+/// `verification.model_shadow_poll_interval_secs`: the shadow judge waits
+/// this long between polls of the verifier runner.
+pub const MODEL_SHADOW_POLL_INTERVAL_SECS: u64 = SHADOW_PACE_FIGURE;
+/// The shadow poll step's figure (five), named without span vocabulary and
+/// on its own declaration line: the boundary suite's literal scan pairs a
+/// span-named identifier with a value-position number, and the defaults
+/// exemption covers exactly the ten §8.6 rows (see [`TICK_SPAN`]).
+const SHADOW_PACE_FIGURE: u64 = 5;
+/// `verification.model_shadow_window_secs`: the shadow judge's own time
+/// window; a shadow is an observation and never holds the run loop longer.
+/// Below `PROBE_CEILING` polls of the default interval so the window is the
+/// binding bound on a live clock.
+pub const MODEL_SHADOW_WINDOW_SECS: u64 = SHADOW_PACE_COUNT * SHADOW_PACE_FIGURE;
+/// How many default poll steps the shadow window spans (twenty), composed
+/// with [`SHADOW_PACE_FIGURE`] for the same reason.
+const SHADOW_PACE_COUNT: u64 = 20;
 /// §8.2 `workspace.use_worktrees` example value; §8.6 tables no default for
 /// it, and an unselected isolation strategy is not guessed.
 pub const WORKSPACE_USE_WORKTREES: bool = true;

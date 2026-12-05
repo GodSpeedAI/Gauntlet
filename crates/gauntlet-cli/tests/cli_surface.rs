@@ -56,6 +56,8 @@ const COMMANDS: &[&str] = &[
     "skills",
     "improve",
     "export",
+    "judgments",
+    "label",
     "deliver",
     "fabric",
 ];
@@ -76,6 +78,8 @@ const COMMANDS: &[&str] = &[
     "skills",
     "improve",
     "export",
+    "judgments",
+    "label",
     "deliver",
     "fabric",
 ];
@@ -147,6 +151,8 @@ fn every_surface_command_dispatches_and_unknown_commands_are_usage_errors() {
         "skills",
         "improve",
         "export",
+        "judgments",
+        "label",
         "deliver",
         "fabric",
     ];
@@ -227,6 +233,8 @@ fn unknown_and_missing_arguments_are_usage_errors_with_exit_two() {
         &["skills", "frobnicate"],
         &["improve", "frobnicate"],
         &["export"],
+        &["label"],
+        &["judgments", "--bogus"],
     ];
     for &invocation in REFUSALS {
         let output: std::process::Output = binary()

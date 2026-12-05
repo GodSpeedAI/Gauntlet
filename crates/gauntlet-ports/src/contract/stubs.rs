@@ -2598,6 +2598,8 @@ struct DurableStore {
     selections: RefCell<HashMap<RunId, Vec<gauntlet_domain::CorrectionSelection>>>,
     verifications: RefCell<Vec<crate::verification_record::VerificationRecordDoc>>,
     settlement_rows: RefCell<Vec<(crate::state_store::SettlementCommit, EventLogOffset)>>,
+    judgments: RefCell<Vec<crate::model_judgment::ModelJudgmentObservationDoc>>,
+    judgment_labels: RefCell<Vec<crate::model_judgment::JudgmentLabelDoc>>,
     next_offset: Cell<u64>,
 }
 
@@ -3065,6 +3067,84 @@ impl StateStore for DurableStore {
         Ok(applied)
     }
 
+    fn record_model_judgment_observation(
+        &self,
+        observation: &crate::model_judgment::ModelJudgmentObservationDoc,
+        _deadline: Deadline,
+    ) -> Result<(), StateStoreError> {
+        let mut recorded = self.judgments.borrow_mut();
+        if recorded
+            .iter()
+            .any(|existing| existing.observation_id() == observation.observation_id())
+        {
+            return Err(StateStoreError::WriteFailed {
+                detail: "the observation id is already recorded".to_owned(),
+            });
+        }
+        recorded.push(observation.clone());
+        Ok(())
+    }
+
+    fn record_judgment_label(
+        &self,
+        label: &crate::model_judgment::JudgmentLabelDoc,
+        _deadline: Deadline,
+    ) -> Result<(), StateStoreError> {
+        let known = self
+            .judgments
+            .borrow()
+            .iter()
+            .any(|observation| observation.observation_id() == label.observation_id());
+        let mut labels = self.judgment_labels.borrow_mut();
+        if !known
+            || labels
+                .iter()
+                .any(|existing| existing.observation_id() == label.observation_id())
+        {
+            return Err(StateStoreError::WriteFailed {
+                detail: "the observation is unknown or already labelled".to_owned(),
+            });
+        }
+        labels.push(label.clone());
+        Ok(())
+    }
+
+    fn model_judgment_observations(
+        &self,
+        run_id: Option<&RunId>,
+        _deadline: Deadline,
+    ) -> Result<Vec<crate::model_judgment::ModelJudgmentObservationDoc>, StateStoreError> {
+        Ok(self
+            .judgments
+            .borrow()
+            .iter()
+            .filter(|observation| run_id.is_none_or(|run| observation.run_id() == run))
+            .cloned()
+            .collect())
+    }
+
+    fn judgment_labels(
+        &self,
+        run_id: Option<&RunId>,
+        _deadline: Deadline,
+    ) -> Result<Vec<crate::model_judgment::JudgmentLabelDoc>, StateStoreError> {
+        let observations = self.judgments.borrow();
+        Ok(self
+            .judgment_labels
+            .borrow()
+            .iter()
+            .filter(|label| {
+                run_id.is_none_or(|run| {
+                    observations.iter().any(|observation| {
+                        observation.observation_id() == label.observation_id()
+                            && observation.run_id() == run
+                    })
+                })
+            })
+            .cloned()
+            .collect())
+    }
+
     fn export_jsonl(&self, run_id: &RunId, _deadline: Deadline) -> Result<String, StateStoreError> {
         let entries = self
             .events
@@ -3126,6 +3206,8 @@ impl StateStoreFactory for StateStoreGreen {
             selections: RefCell::new(HashMap::new()),
             verifications: RefCell::new(Vec::new()),
             settlement_rows: RefCell::new(Vec::new()),
+            judgments: RefCell::new(Vec::new()),
+            judgment_labels: RefCell::new(Vec::new()),
             next_offset: Cell::new(1),
         }))
     }
@@ -3281,6 +3363,8 @@ impl StateStoreFactory for StateStoreSettlementLax {
                 selections: RefCell::new(HashMap::new()),
                 verifications: RefCell::new(Vec::new()),
                 settlement_rows: RefCell::new(Vec::new()),
+                judgments: RefCell::new(Vec::new()),
+                judgment_labels: RefCell::new(Vec::new()),
                 next_offset: Cell::new(1),
             },
         }))

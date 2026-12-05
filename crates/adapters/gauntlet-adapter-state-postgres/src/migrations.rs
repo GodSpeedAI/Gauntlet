@@ -41,6 +41,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         name: "lifecycle",
         sql: include_str!("../migrations/0005_lifecycle.sql"),
     },
+    Migration {
+        version: 6,
+        name: "model_judgment",
+        sql: include_str!("../migrations/0006_model_judgment.sql"),
+    },
 ];
 
 /// Session-level advisory lock key (`pg_advisory_xact_lock`) that serializes

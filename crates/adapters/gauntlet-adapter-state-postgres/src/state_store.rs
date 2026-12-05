@@ -38,6 +38,7 @@ use gauntlet_domain::{
 use gauntlet_ports::comparison_record::ComparisonRecordDoc;
 use gauntlet_ports::deadline::Deadline;
 use gauntlet_ports::json::{self, JsonNumber, JsonValue};
+use gauntlet_ports::model_judgment::{JudgmentLabelDoc, ModelJudgmentObservationDoc};
 use gauntlet_ports::producer_authority::AdmittedSettlement;
 use gauntlet_ports::state_store::{
     Checkpoint, ObservationBinding, RunEvent, RunEventKind, RunLifecycleFacts, SettlementCommit,
@@ -98,6 +99,11 @@ pub enum RecordKind {
     /// Beyond the §18.1 minimum list by exactly this one kind; the 0008
     /// migration widened the records CHECK for it (a recorded act).
     CorrectionSelection,
+    /// A shadow model judgment (issue #46, `model_judgment_observation@v1`);
+    /// the 0006 migration widened the records CHECK for it.
+    ModelJudgmentObservation,
+    /// A ground-truth label for one observation (`judgment_label@v1`).
+    JudgmentLabel,
 }
 
 impl RecordKind {
@@ -118,6 +124,8 @@ impl RecordKind {
             Self::PromotionDecision => "promotion_decision",
             Self::Escalation => "escalation",
             Self::CorrectionSelection => "correction_selection",
+            Self::ModelJudgmentObservation => "model_judgment_observation",
+            Self::JudgmentLabel => "judgment_label",
         }
     }
 }
@@ -873,6 +881,16 @@ impl PostgresStateStore {
         at: EpochSeconds,
         deadline: Deadline,
     ) -> Result<u64, StateStoreError> {
+        if matches!(
+            kind,
+            RecordKind::ModelJudgmentObservation | RecordKind::JudgmentLabel
+        ) {
+            return Err(StateStoreError::WriteFailed {
+                detail: "judgment observations and labels are written through the typed \
+                     StateStore methods (issue #46), never the generic record append"
+                    .to_owned(),
+            });
+        }
         if kind == RecordKind::VerificationRecord {
             return Err(StateStoreError::WriteFailed {
                 detail: "verification records are earned through the ports' \
@@ -905,6 +923,50 @@ impl PostgresStateStore {
             detail: format!("appending a {kind} record for run {run_id} failed: {err}"),
         })?;
         Ok(u64::try_from(conn.last_insert_rowid()).unwrap_or(0))
+    }
+
+    /// The payloads of one judgment record kind in record order, for one
+    /// run or for every run.
+    fn judgment_payloads(
+        &self,
+        kind: RecordKind,
+        run_id: Option<&RunId>,
+    ) -> Result<Vec<String>, StateStoreError> {
+        let conn = &self.conn;
+        let read_failed = |err: SqlError| StateStoreError::ReadFailed {
+            detail: format!("reading {kind} records failed: {err}"),
+        };
+        let mut payloads = Vec::new();
+        match run_id {
+            Some(run_id) => {
+                let statement = conn
+                    .prepare(
+                        "SELECT payload FROM records WHERE record_type = ?1 AND run_id = ?2 \
+                         ORDER BY seq ASC",
+                    )
+                    .map_err(read_failed)?;
+                let rows = statement
+                    .query_map(conn, (kind.as_str(), run_id.to_string()), |row| {
+                        row.get::<_, String>(0)
+                    })
+                    .map_err(read_failed)?;
+                for row in rows {
+                    payloads.push(row.map_err(read_failed)?);
+                }
+            }
+            None => {
+                let statement = conn
+                    .prepare("SELECT payload FROM records WHERE record_type = ?1 ORDER BY seq ASC")
+                    .map_err(read_failed)?;
+                let rows = statement
+                    .query_map(conn, [kind.as_str()], |row| row.get::<_, String>(0))
+                    .map_err(read_failed)?;
+                for row in rows {
+                    payloads.push(row.map_err(read_failed)?);
+                }
+            }
+        }
+        Ok(payloads)
     }
 
     /// Loads the authoritative runs row, when there is one.
@@ -2024,6 +2086,105 @@ impl StateStore for PostgresStateStore {
             })?);
         }
         Ok(records)
+    }
+
+    /// One `records` row per observation (issue #46), `at` its own
+    /// `produced_at`. The unique index on the observation id refuses a
+    /// duplicate atomically.
+    fn record_model_judgment_observation(
+        &self,
+        observation: &ModelJudgmentObservationDoc,
+        deadline: Deadline,
+    ) -> Result<(), StateStoreError> {
+        self.append_record_raw(
+            observation.run_id(),
+            RecordKind::ModelJudgmentObservation,
+            &observation.to_json(),
+            observation.produced_at(),
+            deadline,
+        )
+        .map(|_| ())
+    }
+
+    /// One `records` row per label, stored under the OBSERVATION's run so a
+    /// run's export carries its labels. A label naming no recorded
+    /// observation is refused; a second label for one observation is refused
+    /// by the database's unique index (append-only, never overwritten).
+    fn record_judgment_label(
+        &self,
+        label: &JudgmentLabelDoc,
+        deadline: Deadline,
+    ) -> Result<(), StateStoreError> {
+        let run = self.conn.query_row(
+            "SELECT run_id FROM records WHERE record_type = 'model_judgment_observation' \
+             AND payload::jsonb ->> 'observation_id' = ?1",
+            [label.observation_id().to_owned()],
+            |row| row.get::<_, String>(0),
+        );
+        let run = match run {
+            Ok(run) => run,
+            Err(SqlError::QueryReturnedNoRows) => {
+                return Err(StateStoreError::WriteFailed {
+                    detail: format!(
+                        "no judgment observation {} is recorded; a label needs its observation",
+                        label.observation_id()
+                    ),
+                });
+            }
+            Err(err) => {
+                return Err(StateStoreError::ReadFailed {
+                    detail: format!(
+                        "looking up judgment observation {} failed: {err}",
+                        label.observation_id()
+                    ),
+                });
+            }
+        };
+        let run_id = RunId::new(&run).map_err(|err| StateStoreError::Corrupt {
+            detail: format!("a stored judgment observation names an invalid run {run:?}: {err}"),
+        })?;
+        self.append_record_raw(
+            &run_id,
+            RecordKind::JudgmentLabel,
+            &label.to_json(),
+            label.labelled_at(),
+            deadline,
+        )
+        .map(|_| ())
+    }
+
+    fn model_judgment_observations(
+        &self,
+        run_id: Option<&RunId>,
+        _deadline: Deadline,
+    ) -> Result<Vec<ModelJudgmentObservationDoc>, StateStoreError> {
+        self.judgment_payloads(RecordKind::ModelJudgmentObservation, run_id)?
+            .iter()
+            .map(|payload| {
+                ModelJudgmentObservationDoc::decode(payload).map_err(|err| {
+                    StateStoreError::Corrupt {
+                        detail: format!(
+                            "a stored model judgment observation does not decode: {err}"
+                        ),
+                    }
+                })
+            })
+            .collect()
+    }
+
+    fn judgment_labels(
+        &self,
+        run_id: Option<&RunId>,
+        _deadline: Deadline,
+    ) -> Result<Vec<JudgmentLabelDoc>, StateStoreError> {
+        self.judgment_payloads(RecordKind::JudgmentLabel, run_id)?
+            .iter()
+            .map(|payload| {
+                JudgmentLabelDoc::decode(payload).map_err(|err| StateStoreError::Corrupt {
+                    detail: format!("a stored judgment label does not decode: {err}"),
+                })
+            })
+            .collect()
     }
 
     /// The run's lifecycle facts (corrections round 2, F-R4): one ordered
@@ -4546,5 +4707,105 @@ mod tests {
         // The binding's anchor names exactly that event's offset — the
         // ordering fact and the durable history are one fact, not two.
         assert_eq!(binding.event_log_offset(), produced.offset);
+    }
+
+    fn judgment_observation(
+        id: &str,
+    ) -> gauntlet_ports::model_judgment::ModelJudgmentObservationDoc {
+        use gauntlet_ports::model_judgment::{
+            ModelJudgmentObservationContent, ModelJudgmentObservationDoc, ModelOutcome,
+        };
+        ModelJudgmentObservationDoc::new(ModelJudgmentObservationContent {
+            observation_id: id.to_owned(),
+            run_id: run_id(),
+            iteration_no: IterationNo::new(2).expect("1-based"),
+            unit_id: UnitId::new("AK-014").expect("unit"),
+            verification_ref: VerificationRef::new("vrf-000042").expect("ref"),
+            claim: "the claim \"quoted\"".to_owned(),
+            requirement: gauntlet_ports::verification_record::RequirementDoc::new(
+                gauntlet_domain::EvidenceKind::TestReport,
+                EvidenceLocator::new("tests/proofs/x").expect("locator"),
+                gauntlet_domain::Producer::Instrument,
+            ),
+            model_outcome: ModelOutcome::Pass,
+            detail: "the rationale".to_owned(),
+            runner: "runner-one".to_owned(),
+            model: "unspecified".to_owned(),
+            prompt_sha256: "a".repeat(64),
+            input_sha256: "b".repeat(64),
+            produced_at: EpochSeconds::new(1_700_000_001),
+        })
+        .expect("well formed")
+    }
+
+    /// Issue #46: both shadow kinds persist as `records` rows, read back
+    /// exactly, appear in the export, a label needs its observation, and
+    /// the database refuses a second label for one observation.
+    #[test]
+    fn judgment_records_persist_export_and_labels_are_append_only() {
+        use gauntlet_ports::model_judgment::{JudgmentLabelDoc, Truth};
+        let store = PostgresStateStore::open_test().expect("store opens");
+        store.record_run(&run(), bound()).expect("run records");
+        let observation = judgment_observation("mjo-pg-0001");
+        let label = JudgmentLabelDoc::deterministic(
+            "mjo-pg-0001",
+            Truth::Pass,
+            "gauntlet-verify-test-report",
+            EpochSeconds::new(1_700_000_002),
+        )
+        .expect("label");
+        assert!(
+            store.record_judgment_label(&label, bound()).is_err(),
+            "a label needs its recorded observation"
+        );
+        store
+            .record_model_judgment_observation(&observation, bound())
+            .expect("observation records");
+        assert!(
+            store
+                .record_model_judgment_observation(&observation, bound())
+                .is_err(),
+            "an observation id records once"
+        );
+        store
+            .record_judgment_label(&label, bound())
+            .expect("label records");
+        let owner = JudgmentLabelDoc::owner(
+            "mjo-pg-0001",
+            Truth::Fail,
+            "owner-name",
+            EpochSeconds::new(1_700_000_003),
+            None,
+        )
+        .expect("label");
+        assert!(
+            store.record_judgment_label(&owner, bound()).is_err(),
+            "the unique index refuses a second label"
+        );
+        assert_eq!(
+            store
+                .model_judgment_observations(Some(&run_id()), bound())
+                .expect("reads"),
+            vec![observation]
+        );
+        assert_eq!(
+            store.judgment_labels(None, bound()).expect("reads"),
+            vec![label]
+        );
+        let exported = store.export_jsonl(&run_id(), bound()).expect("exports");
+        assert!(exported.contains("\"record\":\"model_judgment_observation\""));
+        assert!(exported.contains("\"record\":\"judgment_label\""));
+        // The generic inherent append refuses both typed kinds.
+        assert!(
+            store
+                .append_record(
+                    &run_id(),
+                    RecordKind::JudgmentLabel,
+                    "{}",
+                    EpochSeconds::new(0),
+                    bound(),
+                )
+                .is_err()
+        );
     }
 }

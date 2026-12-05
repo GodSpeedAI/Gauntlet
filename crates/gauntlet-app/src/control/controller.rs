@@ -158,7 +158,8 @@ use crate::settle::{
     BlockingResidual, ClosingActor, SettleError, SettleRequest, SettlementService,
 };
 use crate::verify::authority::{VerificationAuthority, VerificationRefusal};
-use crate::verify::ladder::Ladder;
+use crate::verify::ladder::{Ladder, ModelShadow};
+use crate::verify::shadow::ShadowRecorder;
 
 use super::diagnosis::{
     DiagnosisError, DiagnosisOutcome, DiagnosticEngine, DiagnosticEvidence, DiagnosticSpend,
@@ -791,6 +792,10 @@ pub struct RunController {
     /// stands at the unit's locator when verification opens. A composition
     /// decision — see [`ProducePolicy`].
     produce: ProducePolicy,
+    /// The opt-in shadow model judge and the recorder of its observations
+    /// (issue #46, `verification.model_shadow`). `None` — the default — is
+    /// the pre-shadow loop, byte for byte.
+    shadow: Option<(Arc<ModelShadow>, ShadowRecorder)>,
 }
 
 /// The evidence owner's produce policy (the live-E2E correction, plan
@@ -1049,7 +1054,48 @@ impl RunController {
             gate: crate::govern::AuthorityGate::new(),
             workspaces: deps.workspaces,
             produce,
+            shadow: None,
         })
+    }
+
+    /// Turns on shadow model judgment (`verification.model_shadow`): every
+    /// claim a deterministic rung decides is also judged by `judge`, and the
+    /// verdict is recorded as an observation (plus its automatic label). The
+    /// shadow never changes a decided record, a settlement, or the run's
+    /// outcome; a recording failure is pinned as forensic evidence and the
+    /// loop continues. Costs one model invocation per judged claim.
+    #[must_use]
+    pub fn with_model_shadow(mut self, judge: Arc<ModelShadow>) -> Self {
+        let recorder =
+            ShadowRecorder::new(self.state.clone(), self.ids.clone(), self.clock.clone());
+        self.shadow = Some((judge, recorder));
+        self
+    }
+
+    /// Records one claim's shadow observation, best effort: a failure is
+    /// pinned as a typed forensic record and never propagates (the shadow
+    /// is not allowed to change the run).
+    fn record_shadow(&self, state: &LoopState, verified: &crate::verify::VerifiedClaim) {
+        let Some((_, recorder)) = &self.shadow else {
+            return;
+        };
+        let Err(error) = recorder.record(verified, self.operation_bound()) else {
+            return;
+        };
+        let record = format!(
+            "{{\"class\":\"shadow_record_failed\",\"run\":\"{}\",\"iteration\":{},\"detail\":\"{}\"}}",
+            state.run.id(),
+            state.iteration,
+            escape_json_text(&error.to_string())
+        );
+        if let Ok(evidence) =
+            self.evidence
+                .put(record.as_bytes(), EvidenceKind::Log, self.operation_bound())
+        {
+            let _ = self
+                .evidence
+                .pin(state.run.id(), &evidence, self.operation_bound());
+        }
     }
 
     /// The ONE canonical workspace root (task11 NOTE-2): the composition
@@ -3376,8 +3422,31 @@ impl RunController {
     }
 
     /// The per-completion pipeline (§11.1 `observe → compare → verify →
-    /// dispose → checkpoint`).
+    /// dispose → checkpoint`), with its wall time kept off the OTHER
+    /// builders' stall clocks: the pipeline (the opt-in shadow judge waits
+    /// on a model) runs synchronously, and a builder that kept working
+    /// meanwhile must not be stall-cancelled for time the controller itself
+    /// spent. Every remaining flight's `last_progress_at` is moved forward
+    /// by the elapsed time; genuinely quiet time before the call still
+    /// counts.
     fn process_completion(
+        &self,
+        state: &mut LoopState,
+        flight: InFlight,
+    ) -> Result<(), ControlError> {
+        let started = self.clock.now().get();
+        let result = self.process_completion_pipeline(state, flight);
+        let elapsed = self.clock.now().get().saturating_sub(started);
+        if elapsed > 0 {
+            for other in &mut state.in_flight {
+                other.last_progress_at =
+                    EpochSeconds::new(other.last_progress_at.get().saturating_add(elapsed));
+            }
+        }
+        result
+    }
+
+    fn process_completion_pipeline(
         &self,
         state: &mut LoopState,
         flight: InFlight,
@@ -3668,6 +3737,10 @@ impl RunController {
                 self.operation_bound(),
             )
             .map_err(ControlError::VerificationOpen)?;
+        let governed_verification = match &self.shadow {
+            Some((judge, _)) => governed_verification.with_shadow(judge.clone()),
+            None => governed_verification,
+        };
         let facet = assembled.doc.facets().first().cloned();
         // §21.3 row 1 (Task 13 B2 Item 4): an unreadable answer key skips
         // this completion's verification leg — no unit of the completion
@@ -3769,6 +3842,7 @@ impl RunController {
             let verified = governed_verification
                 .verify_claim(&request, self.operation_bound())
                 .map_err(|error| ControlError::VerificationRefused(Box::new(error)))?;
+            self.record_shadow(state, &verified);
             // The real outcome is loop state (C3): §15.2's disconfirming
             // observation and the §18.4 verifier-disagreement fact both
             // read from it — never asserted.
@@ -5589,6 +5663,10 @@ mod tests {
         /// attempt leaves no prompt/spec behind, so the retry's own `invoke`
         /// pops the NEXT scripted behavior.
         AdmissionRefused,
+        /// Reports `Admitted` for the first N polls, then completes — a
+        /// builder that is alive and about to finish, the lever the
+        /// shadow-stall test rides.
+        CompleteAfterPolls(u64),
     }
 
     /// The scripted runner: poll advances a script; completion happens only
@@ -5832,6 +5910,31 @@ mod tests {
                     })
                 }
                 Behavior::StallForever => Ok(InvocationStatus::Admitted),
+                Behavior::CompleteAfterPolls(quiet_polls) => {
+                    let spent = u64::from(
+                        *self
+                            .polls
+                            .borrow()
+                            .get(handle.invocation_id())
+                            .unwrap_or(&0),
+                    );
+                    if spent <= quiet_polls {
+                        return Ok(InvocationStatus::Admitted);
+                    }
+                    let document =
+                        Self::result_document(&spec, FIXTURE_TOKEN_SPEND, FIXTURE_TOKEN_SPEND, &[]);
+                    gauntlet_ports::role_result::read_result_contract(
+                        &document,
+                        handle.invocation_id(),
+                        spec.context_envelope.digest(),
+                    )
+                    .map(|_| InvocationStatus::Completed {
+                        result_ref: spec.result_contract_path.clone(),
+                    })
+                    .map_err(|error| AgentError::AdmissionRefused {
+                        detail: error.to_string(),
+                    })
+                }
                 Behavior::Fail(class) => Ok(InvocationStatus::Failed { class }),
                 Behavior::PollError => Err(AgentError::Transport {
                     detail: "the fixture runner crashed mid-drain".to_owned(),
@@ -7341,6 +7444,9 @@ mod tests {
         /// [`ScriptedComparators::set_severity`] before running to make its
         /// residual Blocking instead of the default Major.
         comparators: Arc<ScriptedComparators>,
+        /// The loop's own deterministic clock (shared so a test can make a
+        /// collaborator spend virtual time).
+        clock: Arc<DeterministicClock>,
     }
 
     fn compose(
@@ -7400,7 +7506,7 @@ mod tests {
             state: state.clone(),
             evidence: Arc::new(evidence.clone()),
             ids: Arc::new(SeededIds(RefCell::new(0))),
-            clock,
+            clock: clock.clone(),
             runner: runner.clone(),
             runner_identity: gauntlet_domain::RunnerIdentity::new("fixture-runner")
                 .expect("runner identity"),
@@ -7437,6 +7543,7 @@ mod tests {
             runner,
             unavailable,
             comparators,
+            clock,
         })
     }
 
@@ -9333,6 +9440,125 @@ mod tests {
             "the retry prompt carries the preserved session note: {}",
             prompts[1].1
         );
+    }
+
+    /// A shadow-judge runner that admits and never finishes: the slowest
+    /// model there is.
+    struct EndlessShadowRunner {
+        cancels: Cell<u32>,
+    }
+
+    impl AgentRunner for EndlessShadowRunner {
+        fn invoke(&self, spec: RoleInvocationSpec) -> Result<InvocationHandle, AgentError> {
+            Ok(InvocationHandle::new(spec.invocation_id, None))
+        }
+        fn poll(&self, _: &InvocationHandle) -> Result<InvocationStatus, AgentError> {
+            Ok(InvocationStatus::Running {
+                last_event_at: EpochSeconds::new(BASE_INSTANT),
+                payment_so_far: gauntlet_domain::Payment::zero(),
+            })
+        }
+        fn collect(
+            &self,
+            handle: &InvocationHandle,
+            _: Deadline,
+        ) -> Result<RoleResult, AgentError> {
+            Err(AgentError::CollectionFailed {
+                invocation_id: handle.invocation_id().clone(),
+                detail: "the endless shadow never completes".to_owned(),
+            })
+        }
+        fn cancel(
+            &self,
+            _: &InvocationHandle,
+            _: CancelReason,
+            _: Deadline,
+        ) -> Result<(), AgentError> {
+            self.cancels.set(self.cancels.get() + 1);
+            Ok(())
+        }
+        fn capabilities(&self) -> RunnerCapabilities {
+            RunnerCapabilities {
+                supports_native_subagents: false,
+                supports_streaming_events: false,
+                supports_model_selection: false,
+                isolation: Isolation::None,
+                result_delivery: ResultDelivery::File,
+                max_depth: 1,
+            }
+        }
+    }
+
+    #[test]
+    fn a_slow_shadow_judgment_does_not_stall_cancel_the_other_builders() {
+        // The shadow judge runs synchronously inside the first builder's
+        // completion pipeline and spends ~100 virtual seconds; the second
+        // builder is alive (it completes on its next poll) and the quiet
+        // window is 60s. Its stall clock must not be charged the shadow's
+        // time.
+        const QUIET_WINDOW_EXTENDED: u64 = 60_000;
+        let quiet = ControlPolicy::new(
+            TICK_WINDOW,
+            QUIET_WINDOW_EXTENDED,
+            FLOOR,
+            CEILING,
+            ATTEMPT_CAP,
+            THRESHOLD,
+        )
+        .expect("the fixture control policy is usable");
+        let composed = compose_full(
+            Rc::new(RefCell::new(answer_key(2))),
+            FakeState::new(),
+            FakeEvidence::new(),
+            ScriptedRunner::new(vec![Behavior::Complete, Behavior::CompleteAfterPolls(1)]),
+            0,
+            FIXTURE_ROUNDS,
+            quiet,
+            fixture_ladder(&["ctrl-9101.json", "ctrl-9102.json"]),
+            meter_factory(),
+            None,
+        )
+        .expect("composes");
+        let shadow_runner = Arc::new(EndlessShadowRunner {
+            cancels: Cell::new(0),
+        });
+        #[allow(clippy::arc_with_non_send_sync)]
+        let judge = Arc::new(crate::verify::ladder::ModelShadow::new(
+            shadow_runner.clone(),
+            composed.clock.clone(),
+            Arc::new(SeededIds(RefCell::new(200))),
+            None,
+            Budget::new(
+                Limits::new(8, 2, 2, 3600, 1000, MicroUsd::new(500)).expect("limits"),
+                20,
+                DiagnosticAllowance::new(100, MicroUsd::new(50)),
+            )
+            .expect("budget"),
+            "shadow-fixture".to_owned(),
+            crate::verify::ShadowTimings::default(),
+        ));
+        let Composed {
+            controller,
+            runner,
+            clock,
+            ..
+        } = composed;
+        let controller = controller.with_model_shadow(judge);
+        let outcome = controller.start_run().expect("the loop runs");
+        assert!(
+            clock.now().get() - BASE_INSTANT >= 90,
+            "the shadow really did spend its window of virtual time"
+        );
+        assert!(
+            shadow_runner.cancels.get() >= 1,
+            "the unfinished shadow invocation was cancelled"
+        );
+        assert!(
+            runner.cancels().is_empty(),
+            "no healthy builder was stall-cancelled for the shadow's time: {:?}",
+            runner.cancels()
+        );
+        assert_eq!(outcome.terminal, TerminalState::Settled);
     }
 
     #[test]
@@ -11641,7 +11867,7 @@ mod tests {
             state: state.clone(),
             evidence: Arc::new(evidence.clone()),
             ids: Arc::new(SeededIds(RefCell::new(0))),
-            clock,
+            clock: clock.clone(),
             runner: runner.clone(),
             runner_identity: gauntlet_domain::RunnerIdentity::new("fixture-runner")
                 .expect("runner identity"),
@@ -11677,6 +11903,7 @@ mod tests {
             runner,
             unavailable,
             comparators,
+            clock,
         })
     }
 

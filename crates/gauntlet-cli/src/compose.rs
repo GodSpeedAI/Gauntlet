@@ -847,6 +847,44 @@ pub fn composed_ladder(
     Ok(ladder)
 }
 
+/// The shadow judge over the verifier role's runner (`runners.by_role.
+/// verifier`, falling back to the default runner token) and its configured
+/// model, when any. The observation records this runner token and model.
+fn compose_model_shadow(
+    context: &RuntimeContext,
+    default_token: &str,
+    clock: &Arc<dyn Clock>,
+    containment: Option<Arc<dyn generic_cli_runner::CommandContainment>>,
+    ids: Arc<dyn IdGenerator>,
+    budget: gauntlet_domain::Budget,
+) -> Result<gauntlet_app::verify::ModelShadow, CompositionError> {
+    let role = context.resolved.runners_by_role.get("verifier");
+    let token = role.map_or_else(|| default_token.to_owned(), |role| role.runner.clone());
+    let runner = runner_for(&token, context, clock, containment)?;
+    let model = match role.and_then(|role| role.model.as_deref()) {
+        Some(model) => Some(gauntlet_domain::ModelIdentity::new(model).map_err(|error| {
+            CompositionError::Configuration {
+                key: "runners.by_role.verifier.model",
+                env: "GAUNTLET_VERIFIER_MODEL",
+                detail: error.to_string(),
+            }
+        })?),
+        None => None,
+    };
+    Ok(gauntlet_app::verify::ModelShadow::new(
+        runner,
+        clock.clone(),
+        ids,
+        model,
+        budget,
+        token,
+        gauntlet_app::verify::ShadowTimings {
+            poll_interval_secs: context.effective.model_shadow_poll_interval_secs,
+            window_secs: context.effective.model_shadow_window_secs,
+        },
+    ))
+}
+
 /// The read-side surface the operator commands share (`status`,
 /// `inspect`, `verify`, `escalations`, `export`): the SAME adapters the
 /// run composition wires, opened for reads. The state database is NOT
@@ -1023,7 +1061,7 @@ pub fn compose_run(
         .map(|role| role.runner.clone())
         .unwrap_or_else(|| token.clone());
     let builder_runner = runner_for(&token, context, &clock, containment.clone())?;
-    let critic_runner = runner_for(&critic_token, context, &clock, containment)?;
+    let critic_runner = runner_for(&critic_token, context, &clock, containment.clone())?;
     let runner_isolation = builder_runner.capabilities().isolation;
 
     // Observation.
@@ -1076,7 +1114,7 @@ pub fn compose_run(
         recording_critic_runner,
         ids.clone(),
         None,
-        budget_for_slices,
+        budget_for_slices.clone(),
         clock.clone(),
     ));
     let comparison = ComparisonDeps {
@@ -1097,6 +1135,24 @@ pub fn compose_run(
     // canonical root — see `composed_ladder`.)
     let ladder_for: gauntlet_app::control::controller::LadderFactory =
         Arc::new(|root: &std::path::Path| composed_ladder(root).map_err(|error| error.to_string()));
+
+    // Shadow model judgment (issue #46): opt-in via
+    // `verification.model_shadow`, off by default. When on, the verifier
+    // role's runner also judges each claim a deterministic rung decided;
+    // the verdict is recorded, never used. One extra model invocation per
+    // judged claim.
+    let model_shadow = if context.effective.model_shadow {
+        Some(Arc::new(compose_model_shadow(
+            context,
+            &token,
+            &clock,
+            containment,
+            ids.clone(),
+            budget_for_slices,
+        )?))
+    } else {
+        None
+    };
 
     // Reference.
     let reference = gauntlet_app::reference::provider::FileReferenceProvider::from_paths(
@@ -1175,6 +1231,10 @@ pub fn compose_run(
             detail: error.to_string(),
         }
     })?;
+    let controller = match model_shadow {
+        Some(shadow) => controller.with_model_shadow(shadow),
+        None => controller,
+    };
     Ok(ComposedRun {
         controller,
         state,

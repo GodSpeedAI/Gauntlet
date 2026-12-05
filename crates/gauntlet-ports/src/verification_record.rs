@@ -241,7 +241,7 @@ impl RequirementDoc {
         self.producer
     }
 
-    fn to_json(&self) -> JsonValue {
+    pub(crate) fn to_json(&self) -> JsonValue {
         JsonValue::Object(vec![
             ("kind".to_owned(), JsonValue::Str(self.kind.to_string())),
             (
@@ -255,7 +255,7 @@ impl RequirementDoc {
         ])
     }
 
-    fn from_json(value: &JsonValue) -> Result<Self, VerificationDocError> {
+    pub(crate) fn from_json(value: &JsonValue) -> Result<Self, VerificationDocError> {
         let JsonValue::Object(_) = value else {
             return Err(VerificationDocError::TypeInvalid {
                 field: "requirement",
