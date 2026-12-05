@@ -872,7 +872,12 @@ fn compose_model_shadow(
         None => None,
     };
     Ok(gauntlet_app::verify::ModelShadow::new(
-        runner, ids, model, budget, token,
+        runner,
+        clock.clone(),
+        ids,
+        model,
+        budget,
+        token,
     ))
 }
 

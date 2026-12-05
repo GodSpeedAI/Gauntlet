@@ -175,10 +175,14 @@ impl fmt::Display for Truth {
     }
 }
 
-/// Caps model-produced text at [`MODEL_JUDGMENT_DETAIL_CAP`] bytes.
+/// Caps model-produced text at [`MODEL_JUDGMENT_DETAIL_CAP`] bytes and
+/// replaces every NUL (U+0000) with U+FFFD: Postgres `jsonb` refuses
+/// `\u0000`, so one NUL in a rationale would fail the whole observation
+/// insert (the partial unique index casts the payload to `jsonb`).
 pub fn cap_detail(detail: &str) -> String {
+    let detail = detail.replace('\0', "\u{FFFD}");
     if detail.len() <= MODEL_JUDGMENT_DETAIL_CAP {
-        return detail.to_owned();
+        return detail;
     }
     let mut end = MODEL_JUDGMENT_DETAIL_CAP;
     while !detail.is_char_boundary(end) {
@@ -653,6 +657,13 @@ mod tests {
         let mut over = observation("x").content().clone();
         over.detail = long;
         assert!(ModelJudgmentObservationDoc::new(over).is_err());
+    }
+
+    #[test]
+    fn cap_detail_replaces_nul_so_the_payload_survives_a_jsonb_cast() {
+        let capped = cap_detail("bad\0rationale\0");
+        assert!(!capped.contains('\0'));
+        assert_eq!(capped, "bad\u{FFFD}rationale\u{FFFD}");
     }
 
     #[test]

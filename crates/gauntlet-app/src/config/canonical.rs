@@ -543,10 +543,12 @@ impl EffectiveConfig {
             .get("prefer_deterministic")
             .and_then(|value| value.as_bool())
             .ok_or_else(wrong_shape)?;
-        config.model_shadow = verification
-            .get("model_shadow")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
+        // Absent means off; present must be a boolean — a malformed value
+        // is a wrong shape, never a silent `false`.
+        config.model_shadow = match verification.get("model_shadow") {
+            None => false,
+            Some(value) => value.as_bool().ok_or_else(wrong_shape)?,
+        };
         let sandbox = section(root, "sandbox")?;
         config.sandbox_backend = text_of(&sandbox, "backend")?;
         config.sandbox_policy_dir = text_of(&sandbox, "policy_dir")?;
@@ -686,6 +688,17 @@ mod tests {
         assert!(text.contains("\"model_shadow\": true"));
         assert_eq!(EffectiveConfig::from_canonical(&text).expect("parses"), on);
         assert_ne!(on.to_canonical(), off.to_canonical());
+    }
+
+    #[test]
+    fn a_non_boolean_model_shadow_is_a_wrong_shape_not_a_silent_false() {
+        let mut on = sample();
+        on.model_shadow = true;
+        let text = on
+            .to_canonical()
+            .replace("\"model_shadow\": true", "\"model_shadow\": \"yes\"");
+        assert!(text.contains("\"model_shadow\": \"yes\""));
+        assert!(EffectiveConfig::from_canonical(&text).is_err());
     }
 
     #[test]

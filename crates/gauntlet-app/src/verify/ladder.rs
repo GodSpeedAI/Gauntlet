@@ -40,8 +40,9 @@ use gauntlet_domain::{
     PermissionSetRef, ResultContractPath, RoleId, VerificationRecord, WorkspaceRef,
 };
 use gauntlet_ports::agent_runner::{
-    AgentError, AgentRunner, ContextEnvelope, InvocationStatus, RoleInvocationSpec,
+    AgentError, AgentRunner, CancelReason, ContextEnvelope, InvocationStatus, RoleInvocationSpec,
 };
+use gauntlet_ports::clock::Clock;
 use gauntlet_ports::deadline::Deadline;
 use gauntlet_ports::id_generator::IdGenerator;
 use gauntlet_ports::model_judgment::{ModelOutcome, cap_detail};
@@ -58,6 +59,16 @@ pub const MODEL_RUNG_NAME: &str = "gauntlet-verify-model";
 /// non-blocking, so a count stands in for wall-clock patience; `collect`
 /// carries the real deadline).
 pub const PROBE_CEILING: u32 = 24;
+
+/// The shadow judge's wait between polls (the port's `poll` is a
+/// non-blocking peek; "a blocking wait belongs to the caller").
+pub const SHADOW_POLL_WAIT_SECS: u64 = 5;
+
+/// The shadow judge's OWN time window: a shadow is an observation and may
+/// never hold the run loop longer than this, whatever the caller's
+/// operation bound is. Below `PROBE_CEILING * SHADOW_POLL_WAIT_SECS` so the
+/// window, not the poll count, is the binding bound on a live clock.
+pub const SHADOW_WINDOW_SECS: u64 = 100;
 
 /// The standard verifier instruction (spec §14.1: a verifier "answers
 /// exactly one question per claim").
@@ -487,10 +498,62 @@ impl ModelRung {
     /// The payload is NOT yet adopted: [`adopt_model_decision`] binds it to
     /// the claim. Shared by the deciding rung ([`Verifier::verify`]) and the
     /// shadow judge ([`ModelShadow::judge`]) so both exercise one dispatch.
+    /// Polls `handle` to a terminal status. The deciding path (no pacing)
+    /// is bounded by [`PROBE_CEILING`] alone; a paced (shadow) wait also
+    /// sleeps between polls and honours the shadow's own window.
+    fn await_terminal(
+        &self,
+        handle: &gauntlet_ports::agent_runner::InvocationHandle,
+        pacing: Option<&ShadowPacing<'_>>,
+    ) -> Result<InvocationStatus, VerifierError> {
+        let mut probes = 0u32;
+        loop {
+            if probes >= PROBE_CEILING {
+                return Err(VerifierError::InstrumentFailed {
+                    detail: format!(
+                        "the model rung did not reach a terminal status within {PROBE_CEILING} \
+                         polls"
+                    ),
+                });
+            }
+            if let Some(pacing) = pacing
+                && pacing.window.exceeded_at(pacing.clock.now())
+            {
+                return Err(VerifierError::InstrumentFailed {
+                    detail: "the shadow judgment exceeded its own time window".to_owned(),
+                });
+            }
+            probes += 1;
+            let status =
+                self.runner
+                    .poll(handle)
+                    .map_err(|error| VerifierError::InstrumentFailed {
+                        detail: format!("polling the model rung failed: {error}"),
+                    })?;
+            if status.is_terminal() {
+                return Ok(status);
+            }
+            if let Some(pacing) = pacing {
+                let wake = pacing
+                    .clock
+                    .now()
+                    .get()
+                    .saturating_add(SHADOW_POLL_WAIT_SECS);
+                pacing
+                    .clock
+                    .sleep_until(gauntlet_domain::EpochSeconds::new(wake))
+                    .map_err(|error| VerifierError::InstrumentFailed {
+                        detail: format!("waiting between shadow polls failed: {error}"),
+                    })?;
+            }
+        }
+    }
+
     fn judge_document(
         &self,
         claim: &VerificationRequest,
         deadline: Deadline,
+        pacing: Option<&ShadowPacing<'_>>,
     ) -> Result<VerificationRecordDoc, VerifierError> {
         let invocation_id = self.ids.invocation_id();
         let context = verifier_envelope(claim);
@@ -519,25 +582,16 @@ impl ModelRung {
                 .map_err(|error| VerifierError::InstrumentFailed {
                     detail: format!("the model rung could not be admitted: {error}"),
                 })?;
-        let mut probes = 0u32;
-        let status = loop {
-            if probes >= PROBE_CEILING {
-                return Err(VerifierError::InstrumentFailed {
-                    detail: format!(
-                        "the model rung did not reach a terminal status within {PROBE_CEILING} \
-                         polls"
-                    ),
-                });
-            }
-            probes += 1;
-            let status =
-                self.runner
-                    .poll(&handle)
-                    .map_err(|error| VerifierError::InstrumentFailed {
-                        detail: format!("polling the model rung failed: {error}"),
-                    })?;
-            if status.is_terminal() {
-                break status;
+        // Any exit that is not a terminal status (ceiling, poll error,
+        // deadline, clock failure) leaves the admitted invocation running:
+        // it is cancelled here, on every such path (idempotent port call).
+        let status = match self.await_terminal(&handle, pacing) {
+            Ok(status) => status,
+            Err(error) => {
+                let reason = CancelReason::new("the model rung stopped waiting (spec 6.1)")
+                    .expect("fixed reason");
+                let _ = self.runner.cancel(&handle, reason, deadline);
+                return Err(error);
             }
         };
         match status {
@@ -630,7 +684,7 @@ impl Verifier for ModelRung {
         claim: &VerificationRequest,
         deadline: Deadline,
     ) -> Result<VerificationRecord, VerifierError> {
-        let document = self.judge_document(claim, deadline)?;
+        let document = self.judge_document(claim, deadline, None)?;
         adopt_model_decision(&document, claim, self.iteration_no)
     }
 
@@ -677,10 +731,18 @@ pub struct ShadowVerdict {
 /// Every failure (runner error, timeout, unparsable or mis-bound result)
 /// becomes an `ERROR` verdict: a shadow failure never propagates.
 ///
+/// The shadow judge is bounded by its own window and waits between polls
+/// (the deciding rung carries neither).
+struct ShadowPacing<'a> {
+    clock: &'a dyn Clock,
+    window: Deadline,
+}
+
 /// Sealed like the ladder's own constructors: it exists only at the audited
 /// composition seam and in this crate's tests.
 pub struct ModelShadow {
     runner: Arc<dyn AgentRunner>,
+    clock: Arc<dyn Clock>,
     ids: Arc<dyn IdGenerator>,
     model_hint: Option<ModelIdentity>,
     budget_slice: Budget,
@@ -691,6 +753,7 @@ impl ModelShadow {
     #[cfg(any(test, feature = "composition"))]
     pub fn new(
         runner: Arc<dyn AgentRunner>,
+        clock: Arc<dyn Clock>,
         ids: Arc<dyn IdGenerator>,
         model_hint: Option<ModelIdentity>,
         budget_slice: Budget,
@@ -698,6 +761,7 @@ impl ModelShadow {
     ) -> Self {
         Self {
             runner,
+            clock,
             ids,
             model_hint,
             budget_slice,
@@ -719,10 +783,34 @@ impl ModelShadow {
             budget_slice: self.budget_slice.clone(),
             iteration_no,
         };
-        let (outcome, detail) = match rung.judge_document(claim, deadline).and_then(|document| {
-            adopt_model_decision(&document, claim, iteration_no)?;
-            Ok(document)
-        }) {
+        // The shadow's own window: never later than the caller's bound.
+        let own = self.clock.now().get().saturating_add(SHADOW_WINDOW_SECS);
+        let window = Deadline::at_epoch(gauntlet_domain::EpochSeconds::new(
+            own.min(deadline.instant().get()),
+        ));
+        let pacing = ShadowPacing {
+            clock: self.clock.as_ref(),
+            window,
+        };
+        let (outcome, detail) = match rung
+            .judge_document(claim, deadline, Some(&pacing))
+            .and_then(|document| {
+                adopt_model_decision(&document, claim, iteration_no)?;
+                // The deciding path's evidence-pointer check (authority.rs
+                // `verify_claim`): a verdict certifying other evidence than
+                // the claim was dispatched with is not this claim's.
+                if document.evidence().as_str() != claim.evidence.as_str() {
+                    return Err(VerifierError::InstrumentFailed {
+                        detail: format!(
+                            "the shadow verdict certifies evidence {} but was dispatched at \
+                             locator {}",
+                            document.evidence(),
+                            claim.evidence
+                        ),
+                    });
+                }
+                Ok(document)
+            }) {
             Ok(document) => (
                 ModelOutcome::from(document.outcome()),
                 document.detail().to_owned(),
@@ -733,11 +821,13 @@ impl ModelShadow {
         ShadowVerdict {
             outcome,
             detail: cap_detail(&detail),
-            runner: self.runner_name.clone(),
-            model: self
-                .model_hint
-                .as_ref()
-                .map_or_else(|| "unspecified".to_owned(), ToString::to_string),
+            runner: cap_detail(&self.runner_name),
+            model: cap_detail(
+                &self
+                    .model_hint
+                    .as_ref()
+                    .map_or_else(|| "unspecified".to_owned(), ToString::to_string),
+            ),
             prompt_sha256: sha256_hex(VERIFIER_PROMPT.as_bytes()),
             input_sha256: sha256_hex(verifier_envelope(claim).body().as_bytes()),
         }
@@ -1138,6 +1228,10 @@ mod tests {
         /// Writes the role result at ANOTHER iteration (C6.3: the result's
         /// iteration must bind to the governed iteration of the dispatch).
         WrongIteration,
+        /// The record certifies a locator other than the dispatched one.
+        WrongEvidence,
+        /// `poll` fails with a transport error after admission.
+        PollError,
     }
 
     /// A scripted AgentRunner (the ScriptedCritic pattern): on `invoke` it
@@ -1149,6 +1243,8 @@ mod tests {
         requirement: EvidenceRequirement,
         root: PathBuf,
         specs: RefCell<Vec<RoleInvocationSpec>>,
+        polls: std::cell::Cell<u32>,
+        cancels: std::cell::Cell<u32>,
     }
 
     impl ScriptedVerifierRunner {
@@ -1185,6 +1281,8 @@ mod tests {
                 requirement,
                 root,
                 specs: RefCell::new(Vec::new()),
+                polls: std::cell::Cell::new(0),
+                cancels: std::cell::Cell::new(0),
             }
         }
 
@@ -1196,7 +1294,9 @@ mod tests {
                 | RungScript::DeterministicLie
                 | RungScript::NeverTerminal
                 | RungScript::WrongRole
-                | RungScript::WrongIteration => Outcome::Pass,
+                | RungScript::WrongIteration
+                | RungScript::WrongEvidence
+                | RungScript::PollError => Outcome::Pass,
                 RungScript::InconclusiveStale => Outcome::Inconclusive,
             };
             let instrument =
@@ -1222,8 +1322,11 @@ mod tests {
                     self.requirement.producer(),
                 ),
                 instrument,
-                evidence: gauntlet_domain::EvidenceRef::new("fixture-report-locator")
-                    .expect("locator as ref"),
+                evidence: gauntlet_domain::EvidenceRef::new(match self.script {
+                    RungScript::WrongEvidence => "fixture-other-locator",
+                    _ => "fixture-report-locator",
+                })
+                .expect("locator as ref"),
                 produced_at: EpochSeconds::new(BASE_INSTANT + 42),
                 outcome,
                 class: (outcome == Outcome::Inconclusive).then_some(BindingClass::EvidenceStale),
@@ -1290,6 +1393,12 @@ mod tests {
             Ok(InvocationHandle::new(spec.invocation_id, None))
         }
         fn poll(&self, _handle: &InvocationHandle) -> Result<InvocationStatus, AgentError> {
+            self.polls.set(self.polls.get() + 1);
+            if self.script == RungScript::PollError {
+                return Err(AgentError::Transport {
+                    detail: "scripted poll failure".to_owned(),
+                });
+            }
             if self.script == RungScript::NeverTerminal {
                 return Ok(InvocationStatus::Running {
                     last_event_at: EpochSeconds::new(BASE_INSTANT),
@@ -1335,6 +1444,7 @@ mod tests {
             _reason: gauntlet_ports::agent_runner::CancelReason,
             _deadline: gauntlet_ports::deadline::Deadline,
         ) -> Result<(), AgentError> {
+            self.cancels.set(self.cancels.get() + 1);
             Ok(())
         }
         fn capabilities(&self) -> gauntlet_ports::agent_runner::RunnerCapabilities {
@@ -1375,11 +1485,121 @@ mod tests {
         super::ModelShadow::new(
             #[allow(clippy::arc_with_non_send_sync)]
             Arc::new(ScriptedVerifierRunner::new(script)),
+            Arc::new(FixedClock),
             Arc::new(SeededIds::new()),
             None,
             budget(),
             "runner-one".to_owned(),
         )
+    }
+
+    /// A shadow whose runner the test keeps a handle on, and whose clock it
+    /// chooses.
+    fn shadow_observed(
+        script: RungScript,
+        clock: Arc<dyn gauntlet_ports::clock::Clock>,
+    ) -> (super::ModelShadow, Arc<ScriptedVerifierRunner>) {
+        #[allow(clippy::arc_with_non_send_sync)]
+        let runner = Arc::new(ScriptedVerifierRunner::new(script));
+        #[allow(clippy::arc_with_non_send_sync)]
+        let judge = super::ModelShadow::new(
+            runner.clone(),
+            clock,
+            Arc::new(SeededIds::new()),
+            None,
+            budget(),
+            "runner-one".to_owned(),
+        );
+        (judge, runner)
+    }
+
+    /// A clock whose `sleep_until` advances it, as the deterministic test
+    /// clock does.
+    struct TickClock(std::cell::Cell<u64>);
+
+    impl gauntlet_ports::clock::Clock for TickClock {
+        fn now(&self) -> EpochSeconds {
+            EpochSeconds::new(self.0.get())
+        }
+        fn sleep_until(&self, at: EpochSeconds) -> Result<(), gauntlet_ports::clock::ClockError> {
+            self.0.set(self.0.get().max(at.get()));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_shadow_that_hits_the_poll_ceiling_cancels_the_admitted_invocation() {
+        let (judge, runner) = shadow_observed(RungScript::NeverTerminal, Arc::new(FixedClock));
+        let verdict = judge.judge(
+            &request(EvidenceKind::TestReport),
+            governed_iteration(),
+            bound(),
+        );
+        assert_eq!(
+            verdict.outcome,
+            gauntlet_ports::model_judgment::ModelOutcome::Error
+        );
+        assert_eq!(runner.polls.get(), super::PROBE_CEILING);
+        assert_eq!(runner.cancels.get(), 1, "the ceiling exit cancels");
+    }
+
+    #[test]
+    fn a_shadow_poll_error_cancels_the_admitted_invocation() {
+        let (judge, runner) = shadow_observed(RungScript::PollError, Arc::new(FixedClock));
+        let verdict = judge.judge(
+            &request(EvidenceKind::TestReport),
+            governed_iteration(),
+            bound(),
+        );
+        assert_eq!(
+            verdict.outcome,
+            gauntlet_ports::model_judgment::ModelOutcome::Error
+        );
+        assert_eq!(runner.cancels.get(), 1, "the poll-error exit cancels");
+    }
+
+    #[test]
+    fn a_slow_shadow_waits_between_polls_stops_at_its_own_window_and_cancels() {
+        #[allow(clippy::arc_with_non_send_sync)]
+        let clock = Arc::new(TickClock(std::cell::Cell::new(BASE_INSTANT)));
+        let (judge, runner) = shadow_observed(RungScript::NeverTerminal, clock.clone());
+        let verdict = judge.judge(
+            &request(EvidenceKind::TestReport),
+            governed_iteration(),
+            bound(),
+        );
+        assert_eq!(
+            verdict.outcome,
+            gauntlet_ports::model_judgment::ModelOutcome::Error
+        );
+        assert!(verdict.detail.contains("time window"), "{}", verdict.detail);
+        assert!(
+            runner.polls.get() < super::PROBE_CEILING,
+            "the window binds"
+        );
+        assert!(
+            gauntlet_ports::clock::Clock::now(&*clock).get() > BASE_INSTANT,
+            "the judge waited between polls instead of spinning"
+        );
+        assert_eq!(runner.cancels.get(), 1);
+    }
+
+    #[test]
+    fn a_shadow_verdict_certifying_other_evidence_is_an_error() {
+        let verdict = shadow(RungScript::WrongEvidence).judge(
+            &request(EvidenceKind::TestReport),
+            governed_iteration(),
+            bound(),
+        );
+        assert_eq!(
+            verdict.outcome,
+            gauntlet_ports::model_judgment::ModelOutcome::Error
+        );
+        assert!(
+            verdict.detail.contains("certifies evidence"),
+            "{}",
+            verdict.detail
+        );
     }
 
     #[test]
