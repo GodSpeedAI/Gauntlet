@@ -158,7 +158,8 @@ use crate::settle::{
     BlockingResidual, ClosingActor, SettleError, SettleRequest, SettlementService,
 };
 use crate::verify::authority::{VerificationAuthority, VerificationRefusal};
-use crate::verify::ladder::Ladder;
+use crate::verify::ladder::{Ladder, ModelShadow};
+use crate::verify::shadow::ShadowRecorder;
 
 use super::diagnosis::{
     DiagnosisError, DiagnosisOutcome, DiagnosticEngine, DiagnosticEvidence, DiagnosticSpend,
@@ -791,6 +792,10 @@ pub struct RunController {
     /// stands at the unit's locator when verification opens. A composition
     /// decision — see [`ProducePolicy`].
     produce: ProducePolicy,
+    /// The opt-in shadow model judge and the recorder of its observations
+    /// (issue #46, `verification.model_shadow`). `None` — the default — is
+    /// the pre-shadow loop, byte for byte.
+    shadow: Option<(Arc<ModelShadow>, ShadowRecorder)>,
 }
 
 /// The evidence owner's produce policy (the live-E2E correction, plan
@@ -1049,7 +1054,48 @@ impl RunController {
             gate: crate::govern::AuthorityGate::new(),
             workspaces: deps.workspaces,
             produce,
+            shadow: None,
         })
+    }
+
+    /// Turns on shadow model judgment (`verification.model_shadow`): every
+    /// claim a deterministic rung decides is also judged by `judge`, and the
+    /// verdict is recorded as an observation (plus its automatic label). The
+    /// shadow never changes a decided record, a settlement, or the run's
+    /// outcome; a recording failure is pinned as forensic evidence and the
+    /// loop continues. Costs one model invocation per judged claim.
+    #[must_use]
+    pub fn with_model_shadow(mut self, judge: Arc<ModelShadow>) -> Self {
+        let recorder =
+            ShadowRecorder::new(self.state.clone(), self.ids.clone(), self.clock.clone());
+        self.shadow = Some((judge, recorder));
+        self
+    }
+
+    /// Records one claim's shadow observation, best effort: a failure is
+    /// pinned as a typed forensic record and never propagates (the shadow
+    /// is not allowed to change the run).
+    fn record_shadow(&self, state: &LoopState, verified: &crate::verify::VerifiedClaim) {
+        let Some((_, recorder)) = &self.shadow else {
+            return;
+        };
+        let Err(error) = recorder.record(verified, self.operation_bound()) else {
+            return;
+        };
+        let record = format!(
+            "{{\"class\":\"shadow_record_failed\",\"run\":\"{}\",\"iteration\":{},\"detail\":\"{}\"}}",
+            state.run.id(),
+            state.iteration,
+            escape_json_text(&error.to_string())
+        );
+        if let Ok(evidence) =
+            self.evidence
+                .put(record.as_bytes(), EvidenceKind::Log, self.operation_bound())
+        {
+            let _ = self
+                .evidence
+                .pin(state.run.id(), &evidence, self.operation_bound());
+        }
     }
 
     /// The ONE canonical workspace root (task11 NOTE-2): the composition
@@ -3668,6 +3714,10 @@ impl RunController {
                 self.operation_bound(),
             )
             .map_err(ControlError::VerificationOpen)?;
+        let governed_verification = match &self.shadow {
+            Some((judge, _)) => governed_verification.with_shadow(judge.clone()),
+            None => governed_verification,
+        };
         let facet = assembled.doc.facets().first().cloned();
         // §21.3 row 1 (Task 13 B2 Item 4): an unreadable answer key skips
         // this completion's verification leg — no unit of the completion
@@ -3769,6 +3819,7 @@ impl RunController {
             let verified = governed_verification
                 .verify_claim(&request, self.operation_bound())
                 .map_err(|error| ControlError::VerificationRefused(Box::new(error)))?;
+            self.record_shadow(state, &verified);
             // The real outcome is loop state (C3): §15.2's disconfirming
             // observation and the §18.4 verifier-disagreement fact both
             // read from it — never asserted.

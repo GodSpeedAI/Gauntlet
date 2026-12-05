@@ -82,6 +82,16 @@ const COMMAND_TABLE: &[CommandRow] = &[
         name: "export",
         wired: true,
     },
+    // Issue #46: the owner's shadow-judgment commands — `judgments` lists
+    // the recorded observations, `label` writes an owner ground-truth label.
+    CommandRow {
+        name: "judgments",
+        wired: true,
+    },
+    CommandRow {
+        name: "label",
+        wired: true,
+    },
     // Plan §W5: `deliver` fronts the work-product promotion/delivery
     // path — the controller's `promote` + this surface's delta/apply.
     CommandRow {

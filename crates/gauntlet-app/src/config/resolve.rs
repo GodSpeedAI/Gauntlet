@@ -81,6 +81,10 @@ pub enum ConfigKey {
     ReviewMode,
     ReviewMaxCritics,
     VerificationPreferDeterministic,
+    /// `verification.model_shadow` (opt-in, default off): also run the model
+    /// rung in SHADOW over each claim a deterministic rung decided, and record
+    /// its verdict as a `model_judgment_observation@v1`. Never decides.
+    VerificationModelShadow,
     SandboxBackend,
     SandboxPolicyDir,
     BudgetMaxRounds,
@@ -149,6 +153,7 @@ impl ConfigKey {
             Self::ReviewMode => "review.mode".to_owned(),
             Self::ReviewMaxCritics => "review.max_critics".to_owned(),
             Self::VerificationPreferDeterministic => "verification.prefer_deterministic".to_owned(),
+            Self::VerificationModelShadow => "verification.model_shadow".to_owned(),
             Self::SandboxBackend => "sandbox.backend".to_owned(),
             Self::SandboxPolicyDir => "sandbox.policy_dir".to_owned(),
             Self::BudgetMaxRounds => "budget.max_rounds".to_owned(),
@@ -195,7 +200,7 @@ impl ConfigKey {
             Self::ObservationFacets => None,
             Self::ReviewMode => Some("GAUNTLET_REVIEW_MODE"),
             Self::ReviewMaxCritics => Some("GAUNTLET_MAX_CRITICS"),
-            Self::VerificationPreferDeterministic => None,
+            Self::VerificationPreferDeterministic | Self::VerificationModelShadow => None,
             Self::SandboxBackend => Some("GAUNTLET_SANDBOX_BACKEND"),
             Self::SandboxPolicyDir => Some("GAUNTLET_SANDBOX_POLICY_DIR"),
             Self::BudgetMaxRounds => Some("GAUNTLET_MAX_ROUNDS"),
@@ -267,9 +272,9 @@ impl ConfigKey {
             | Self::ControlRetryBaseMs
             | Self::ControlRetryMaxMs
             | Self::ControlMaxAttemptsPerUnit => ValueKind::WholeNumber,
-            Self::VerificationPreferDeterministic | Self::WorkspaceUseWorktrees => {
-                ValueKind::Toggle
-            }
+            Self::VerificationPreferDeterministic
+            | Self::VerificationModelShadow
+            | Self::WorkspaceUseWorktrees => ValueKind::Toggle,
             Self::ObservationFacets | Self::OperatorSurfaces | Self::McpRequired => {
                 ValueKind::TextList
             }
@@ -419,6 +424,7 @@ const ALL_STATIC_KEYS: &[ConfigKey] = &[
     ConfigKey::ReviewMode,
     ConfigKey::ReviewMaxCritics,
     ConfigKey::VerificationPreferDeterministic,
+    ConfigKey::VerificationModelShadow,
     ConfigKey::SandboxBackend,
     ConfigKey::SandboxPolicyDir,
     ConfigKey::BudgetMaxRounds,
@@ -545,6 +551,7 @@ pub struct EffectiveConfig {
     pub review_mode: String,
     pub review_max_critics: u32,
     pub prefer_deterministic: bool,
+    pub model_shadow: bool,
     pub sandbox_backend: String,
     pub sandbox_policy_dir: String,
     pub budget: BudgetSettings,
@@ -605,6 +612,7 @@ impl EffectiveConfig {
             review_mode: defaults::REVIEW_MODE.to_owned(),
             review_max_critics: defaults::MAX_CRITICS,
             prefer_deterministic: defaults::PREFER_DETERMINISTIC,
+            model_shadow: defaults::MODEL_SHADOW,
             sandbox_backend: defaults::SANDBOX_BACKEND.to_owned(),
             sandbox_policy_dir: raw(defaults::policy_dir_at(rootless)),
             budget: BudgetSettings {
@@ -757,10 +765,13 @@ fn apply_front_matter(
             )?,
             "verification" => walk_section(
                 entry,
-                &[(
-                    "prefer_deterministic",
-                    ConfigKey::VerificationPreferDeterministic,
-                )],
+                &[
+                    (
+                        "prefer_deterministic",
+                        ConfigKey::VerificationPreferDeterministic,
+                    ),
+                    ("model_shadow", ConfigKey::VerificationModelShadow),
+                ],
                 effective,
                 unknown,
             )?,
@@ -1168,6 +1179,7 @@ impl EffectiveConfig {
     fn set_toggle(&mut self, key: &ConfigKey, value: bool) {
         match key {
             ConfigKey::VerificationPreferDeterministic => self.prefer_deterministic = value,
+            ConfigKey::VerificationModelShadow => self.model_shadow = value,
             ConfigKey::WorkspaceUseWorktrees => self.workspace_use_worktrees = value,
             _ => {}
         }
@@ -1832,6 +1844,20 @@ mod tests {
             defaults::policy_dir_at(Path::new("")).to_string_lossy()
         );
         assert_eq!(effective.state_backend, "");
+    }
+
+    #[test]
+    fn model_shadow_is_off_by_default_and_turns_on_from_gauntlet_md() {
+        let env = env_layer(&[]);
+        let off = resolve(&input(None, &env, FlagOverrides::new())).expect("resolves");
+        assert!(!off.effective.model_shadow);
+        let doc = "---\nverification:\n  model_shadow: true\n---\n";
+        let on = resolve(&input(Some(doc), &env, FlagOverrides::new())).expect("resolves");
+        assert!(on.effective.model_shadow);
+        assert_eq!(
+            ConfigKey::from_path("verification.model_shadow"),
+            Some(ConfigKey::VerificationModelShadow)
+        );
     }
 
     #[test]

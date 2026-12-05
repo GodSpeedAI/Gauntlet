@@ -64,12 +64,16 @@
 pub mod authority;
 pub mod ladder;
 pub mod precondition;
+pub mod shadow;
 
 pub use authority::{
     GovernedVerification, VerificationAdmissionError, VerificationAuthority, VerificationRefusal,
     VerifiedClaim,
 };
-pub use ladder::{Ladder, LadderError, LadderRung, ModelRung, RungKind, VERIFIER_PROMPT};
+pub use ladder::{
+    Ladder, LadderError, LadderRung, ModelRung, ModelShadow, RungKind, ShadowVerdict,
+    VERIFIER_PROMPT,
+};
 pub use precondition::{PreconditionFailure, SettlementReadiness, settlement_precondition};
 
 /// SHA-256 of raw bytes as a domain [`gauntlet_domain::Digest`] — the
@@ -222,6 +226,10 @@ pub(crate) mod testing {
         next_offset: Mutex<u64>,
         checkpoint: Mutex<Option<Checkpoint>>,
         leak_off_locator: Mutex<bool>,
+        /// Shadow judgment records (issue #46), append-only like the real
+        /// stores' `records` rows.
+        observations: Mutex<Vec<gauntlet_ports::model_judgment::ModelJudgmentObservationDoc>>,
+        labels: Mutex<Vec<gauntlet_ports::model_judgment::JudgmentLabelDoc>>,
     }
 
     impl Drop for VerifyingState {
@@ -247,6 +255,8 @@ pub(crate) mod testing {
                 next_offset: Mutex::new(0),
                 checkpoint: Mutex::new(None),
                 leak_off_locator: Mutex::new(false),
+                observations: Mutex::new(Vec::new()),
+                labels: Mutex::new(Vec::new()),
             }
         }
 
@@ -391,6 +401,80 @@ pub(crate) mod testing {
         }
         fn export_jsonl(&self, _: &RunId, _: Deadline) -> Result<String, StateStoreError> {
             Ok(String::new())
+        }
+        fn record_model_judgment_observation(
+            &self,
+            observation: &gauntlet_ports::model_judgment::ModelJudgmentObservationDoc,
+            _: Deadline,
+        ) -> Result<(), StateStoreError> {
+            self.observations
+                .lock()
+                .expect("not poisoned")
+                .push(observation.clone());
+            Ok(())
+        }
+        fn record_judgment_label(
+            &self,
+            label: &gauntlet_ports::model_judgment::JudgmentLabelDoc,
+            _: Deadline,
+        ) -> Result<(), StateStoreError> {
+            let known = self
+                .observations
+                .lock()
+                .expect("not poisoned")
+                .iter()
+                .any(|observation| observation.observation_id() == label.observation_id());
+            let mut labels = self.labels.lock().expect("not poisoned");
+            if !known
+                || labels
+                    .iter()
+                    .any(|existing| existing.observation_id() == label.observation_id())
+            {
+                return Err(StateStoreError::WriteFailed {
+                    detail: "unknown or already-labelled observation".to_owned(),
+                });
+            }
+            labels.push(label.clone());
+            Ok(())
+        }
+        fn model_judgment_observations(
+            &self,
+            run_id: Option<&RunId>,
+            _: Deadline,
+        ) -> Result<Vec<gauntlet_ports::model_judgment::ModelJudgmentObservationDoc>, StateStoreError>
+        {
+            Ok(self
+                .observations
+                .lock()
+                .expect("not poisoned")
+                .iter()
+                .filter(|observation| run_id.is_none_or(|run| observation.run_id() == run))
+                .cloned()
+                .collect())
+        }
+        fn judgment_labels(
+            &self,
+            run_id: Option<&RunId>,
+            _: Deadline,
+        ) -> Result<Vec<gauntlet_ports::model_judgment::JudgmentLabelDoc>, StateStoreError>
+        {
+            // Labels belong to their observation's run.
+            let observations = self.observations.lock().expect("not poisoned");
+            Ok(self
+                .labels
+                .lock()
+                .expect("not poisoned")
+                .iter()
+                .filter(|label| {
+                    run_id.is_none_or(|run| {
+                        observations.iter().any(|observation| {
+                            observation.observation_id() == label.observation_id()
+                                && observation.run_id() == run
+                        })
+                    })
+                })
+                .cloned()
+                .collect())
         }
     }
 

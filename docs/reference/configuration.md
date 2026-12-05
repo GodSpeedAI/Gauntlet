@@ -40,6 +40,7 @@ review:
 
 verification:
   prefer_deterministic: true                 # Always favor instruments over models
+  model_shadow: false                        # Opt in: also record the model's verdict (never decides)
 
 budget:
   max_rounds: 8                              # Maximum corrective iterations
@@ -89,6 +90,7 @@ If any configuration setting is omitted, the runtime falls back to these hardcod
 | `review.mode` | `ReviewMode::Adaptive` | §8.6, §13.4 | Skips expensive critics for deterministic checks. |
 | `review.max_critics` | `4` | §8.6 | Bounds fan-out critic concurrency. |
 | `verification.prefer_deterministic` | `true` | §8.6, §14.1 | Prioritizes compilers and tests over model judgment. |
+| `verification.model_shadow` | `false` | issue #46 | Opt-in shadow judging. When `true`, every claim a deterministic rung decided is also judged by the model (the verifier role's runner, `runners.by_role.verifier`, else the default runner) and the verdict is recorded as a `model_judgment_observation@v1`, with an automatic `deterministic:<instrument>` label when the rung decided PASS or FAIL. **Costs one model invocation per judged claim.** The shadow verdict never changes a decided record, a settlement, or the run outcome; a runner failure, timeout or unparsable result is recorded as an `ERROR` observation and the run continues. Rationale text is capped at 16 KiB per observation. Label and list with `gauntlet label` / `gauntlet judgments` ([CLI](cli.md)). Setting it changes the config fingerprint only when `true`; a default config fingerprints exactly as before. File-only key (no environment variable). |
 | `sandbox.backend` | `"none"` | §8.6, §17.2 | Fails closed: refuses execution above `contained`. |
 | `reference.digest_algo` | `"sha256"` | §8.6, §9.3 | Standard cryptographic normalization digest. |
 | `control.nonconvergence_n` | `3` | §8.6, §15.2 | Triggers diagnostic engine after 3 identical residuals. |

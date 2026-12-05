@@ -391,6 +391,12 @@ pub fn effective_tree(config: &EffectiveConfig) -> CanonValue {
         "prefer_deterministic".to_owned(),
         CanonValue::Bool(config.prefer_deterministic),
     );
+    // Emitted only when on: a default (off) configuration keeps the exact
+    // canonical bytes, and so the config fingerprint, it had before the key
+    // existed; an absent key parses as off.
+    if config.model_shadow {
+        verification.insert("model_shadow".to_owned(), CanonValue::Bool(true));
+    }
     root.insert("verification".to_owned(), CanonValue::Object(verification));
     let mut workspace = BTreeMap::new();
     workspace.insert(
@@ -537,6 +543,10 @@ impl EffectiveConfig {
             .get("prefer_deterministic")
             .and_then(|value| value.as_bool())
             .ok_or_else(wrong_shape)?;
+        config.model_shadow = verification
+            .get("model_shadow")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
         let sandbox = section(root, "sandbox")?;
         config.sandbox_backend = text_of(&sandbox, "backend")?;
         config.sandbox_policy_dir = text_of(&sandbox, "policy_dir")?;
@@ -664,6 +674,18 @@ mod tests {
         let text = config.to_canonical();
         let back = EffectiveConfig::from_canonical(&text).expect("round trip");
         assert_eq!(back, config);
+    }
+
+    #[test]
+    fn model_shadow_round_trips_and_a_default_config_keeps_its_canonical_bytes() {
+        let off = sample();
+        assert!(!off.to_canonical().contains("model_shadow"));
+        let mut on = sample();
+        on.model_shadow = true;
+        let text = on.to_canonical();
+        assert!(text.contains("\"model_shadow\": true"));
+        assert_eq!(EffectiveConfig::from_canonical(&text).expect("parses"), on);
+        assert_ne!(on.to_canonical(), off.to_canonical());
     }
 
     #[test]

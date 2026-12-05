@@ -977,6 +977,131 @@ fn correction_selections_round_trip(factory: &dyn StateStoreFactory) -> Vec<Cont
     findings
 }
 
+/// Shadow judgment records (issue #46): observations and labels round-trip,
+/// are run-scoped on read, and labels are append-only (one per
+/// observation, none without an observation).
+fn judgment_records_round_trip(factory: &dyn StateStoreFactory) -> Vec<ContractFinding> {
+    use crate::model_judgment::{
+        JudgmentLabelDoc, ModelJudgmentObservationContent, ModelJudgmentObservationDoc,
+        ModelOutcome, Truth,
+    };
+    use crate::verification_record::RequirementDoc;
+    const CASE: &str = "judgment_records_round_trip";
+    const RULE: &str = "issue 46: model_judgment_observation@v1 and judgment_label@v1 are append-only, read back exactly, and a label is written once per recorded observation";
+    let Ok(store) = factory.build() else {
+        return vec![finding(
+            CASE,
+            RULE,
+            "the factory could not build a store for the case".to_owned(),
+        )];
+    };
+    let run_a = RunId::new("01ARZ3NDEKTSV4RRFFQ69G5FAV").expect("suite run id is a ULID");
+    let run_b = RunId::new("01ARZ3NDEKTSV4RRFFQ69G5FZZ").expect("distinct ULID");
+    let observation = |id: &str, run: &RunId| {
+        ModelJudgmentObservationDoc::new(ModelJudgmentObservationContent {
+            observation_id: id.to_owned(),
+            run_id: run.clone(),
+            iteration_no: IterationNo::new(1).expect("suite iteration is 1-based"),
+            unit_id: UnitId::new("AK-014").expect("suite unit id"),
+            verification_ref: VerificationRef::new("vrf-suite-0001").expect("suite ref"),
+            claim: "the suite claim \"quoted\"\nsecond line".to_owned(),
+            requirement: RequirementDoc::new(
+                EvidenceKind::TestReport,
+                gauntlet_domain::EvidenceLocator::new("suite-report-locator")
+                    .expect("suite locator"),
+                Producer::Instrument,
+            ),
+            model_outcome: ModelOutcome::Fail,
+            detail: "the suite model's rationale".to_owned(),
+            runner: "suite-runner".to_owned(),
+            model: "unspecified".to_owned(),
+            prompt_sha256: "a".repeat(64),
+            input_sha256: "b".repeat(64),
+            produced_at: EpochSeconds::new(BASE_INSTANT),
+        })
+        .expect("the suite observation is well formed")
+    };
+    let first = observation("mjo-suite-0001", &run_a);
+    let second = observation("mjo-suite-0002", &run_b);
+    let mut findings = Vec::new();
+    let mut check = |ok: bool, detail: String| {
+        if !ok {
+            findings.push(finding(CASE, RULE, detail));
+        }
+    };
+    check(
+        store
+            .model_judgment_observations(None, bound())
+            .ok()
+            .map(|r| r.is_empty())
+            == Some(true)
+            && store
+                .judgment_labels(None, bound())
+                .ok()
+                .map(|r| r.is_empty())
+                == Some(true),
+        "a fresh store did not read empty observations and labels".to_owned(),
+    );
+    let label = JudgmentLabelDoc::deterministic(
+        first.observation_id(),
+        Truth::Pass,
+        "suite-instrument",
+        EpochSeconds::new(BASE_INSTANT),
+    )
+    .expect("suite label");
+    check(
+        store.record_judgment_label(&label, bound()).is_err(),
+        "a label for an unrecorded observation was accepted".to_owned(),
+    );
+    check(
+        store
+            .record_model_judgment_observation(&first, bound())
+            .is_ok()
+            && store
+                .record_model_judgment_observation(&second, bound())
+                .is_ok(),
+        "recording observations failed".to_owned(),
+    );
+    check(
+        store.model_judgment_observations(None, bound()).ok()
+            == Some(vec![first.clone(), second.clone()]),
+        "the observations did not read back exactly, in record order".to_owned(),
+    );
+    check(
+        store
+            .model_judgment_observations(Some(&run_a), bound())
+            .ok()
+            == Some(vec![first.clone()]),
+        "the per-run observation read leaked another run's record".to_owned(),
+    );
+    check(
+        store.record_judgment_label(&label, bound()).is_ok(),
+        "labelling a recorded observation failed".to_owned(),
+    );
+    let owner = JudgmentLabelDoc::owner(
+        first.observation_id(),
+        Truth::Fail,
+        "suite-owner",
+        EpochSeconds::new(BASE_INSTANT),
+        Some("a second label".to_owned()),
+    )
+    .expect("suite label");
+    check(
+        store.record_judgment_label(&owner, bound()).is_err(),
+        "a second label for one observation was accepted".to_owned(),
+    );
+    check(
+        store.judgment_labels(None, bound()).ok() == Some(vec![label.clone()]),
+        "the label did not read back exactly, or the refused second label was stored".to_owned(),
+    );
+    check(
+        store.judgment_labels(Some(&run_a), bound()).ok() == Some(vec![label.clone()])
+            && store.judgment_labels(Some(&run_b), bound()).ok() == Some(Vec::new()),
+        "labels are not scoped to their observation's run".to_owned(),
+    );
+    findings
+}
+
 /// Runs the full `StateStore` contract suite against one factory.
 pub fn state_store_suite(factory: &dyn StateStoreFactory) -> Vec<ContractFinding> {
     let mut findings = Vec::new();
@@ -991,6 +1116,7 @@ pub fn state_store_suite(factory: &dyn StateStoreFactory) -> Vec<ContractFinding
         factory,
     ));
     findings.extend(settlement_rows_name_durable_exported_events(factory));
+    findings.extend(judgment_records_round_trip(factory));
     findings
 }
 

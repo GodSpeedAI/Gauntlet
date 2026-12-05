@@ -129,6 +129,9 @@ impl std::error::Error for DefaultParseError {}
 /// posture ("prefer deterministic verification wherever deterministic
 /// evidence exists").
 pub const PREFER_DETERMINISTIC: bool = true;
+/// `verification.model_shadow`: off. Shadow judging costs one model
+/// invocation per judged claim, so it is opt-in.
+pub const MODEL_SHADOW: bool = false;
 /// §8.2 `workspace.use_worktrees` example value; §8.6 tables no default for
 /// it, and an unselected isolation strategy is not guessed.
 pub const WORKSPACE_USE_WORKTREES: bool = true;

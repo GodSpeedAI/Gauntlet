@@ -720,6 +720,62 @@ pub trait StateStore {
         })
     }
 
+    /// Appends one shadow model judgment (`model_judgment_observation@v1`,
+    /// issue #46) under the run it names. Append-only; an observation is
+    /// evidence about the model rung, never a verification, so it needs no
+    /// authority and can never feed settlement. A store that does not
+    /// implement it refuses.
+    fn record_model_judgment_observation(
+        &self,
+        _observation: &crate::model_judgment::ModelJudgmentObservationDoc,
+        _deadline: Deadline,
+    ) -> Result<(), StateStoreError> {
+        Err(StateStoreError::WriteFailed {
+            detail: "this state store does not implement model judgment observations".to_owned(),
+        })
+    }
+
+    /// Appends one ground-truth label (`judgment_label@v1`) for an existing
+    /// observation, stored under that observation's run. Append-only and
+    /// one label per observation: a second label for the same observation
+    /// is refused, never overwritten, and a label naming no recorded
+    /// observation is refused.
+    fn record_judgment_label(
+        &self,
+        _label: &crate::model_judgment::JudgmentLabelDoc,
+        _deadline: Deadline,
+    ) -> Result<(), StateStoreError> {
+        Err(StateStoreError::WriteFailed {
+            detail: "this state store does not implement judgment labels".to_owned(),
+        })
+    }
+
+    /// The recorded shadow observations, in record order — one run's, or
+    /// every run's when `run_id` is `None`. Strict decode: a stored payload
+    /// that does not decode is `Corrupt`. Fails closed when unimplemented.
+    fn model_judgment_observations(
+        &self,
+        _run_id: Option<&RunId>,
+        _deadline: Deadline,
+    ) -> Result<Vec<crate::model_judgment::ModelJudgmentObservationDoc>, StateStoreError> {
+        Err(StateStoreError::ReadFailed {
+            detail: "this state store does not implement model judgment observations".to_owned(),
+        })
+    }
+
+    /// The recorded judgment labels, in record order — one run's, or every
+    /// run's when `run_id` is `None`. Strict decode; fails closed when
+    /// unimplemented.
+    fn judgment_labels(
+        &self,
+        _run_id: Option<&RunId>,
+        _deadline: Deadline,
+    ) -> Result<Vec<crate::model_judgment::JudgmentLabelDoc>, StateStoreError> {
+        Err(StateStoreError::ReadFailed {
+            detail: "this state store does not implement judgment labels".to_owned(),
+        })
+    }
+
     /// The run's lifecycle facts (corrections round 2, F-R4) — see
     /// [`RunLifecycleFacts`]. A run with none of them reads as the empty
     /// projection, never as an error.

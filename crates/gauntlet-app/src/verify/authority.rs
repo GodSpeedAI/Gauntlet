@@ -28,7 +28,7 @@ use gauntlet_ports::verification_record::{
 };
 use gauntlet_ports::verifier::VerificationRequest;
 
-use super::ladder::{Ladder, LadderDecision};
+use super::ladder::{Ladder, LadderDecision, ModelShadow, ShadowVerdict};
 
 /// Admission failures for the governed chain (spec §21.2: typed, never a
 /// silently degraded success).
@@ -325,6 +325,7 @@ impl VerificationAuthority {
             iteration_no,
             ladder,
             workspace,
+            shadow: None,
         })
     }
 }
@@ -344,9 +345,23 @@ pub struct GovernedVerification {
     /// under it with the adapters' own containment discipline, so the
     /// bytes the chain binds are the bytes the instruments examine.
     workspace: PathBuf,
+    /// The opt-in shadow judge (issue #46, `verification.model_shadow`):
+    /// when set, every claim a DETERMINISTIC rung decides is also judged by
+    /// the model, and the verdict rides the minted claim as an observation.
+    shadow: Option<Arc<ModelShadow>>,
 }
 
 impl GovernedVerification {
+    /// Turns shadow judging on for this governed verification. The shadow
+    /// verdict never changes the decided record: it is attached to the
+    /// [`VerifiedClaim`] as data and recorded by
+    /// [`super::shadow::ShadowRecorder`], never read by settlement.
+    #[must_use]
+    pub fn with_shadow(mut self, shadow: Arc<ModelShadow>) -> Self {
+        self.shadow = Some(shadow);
+        self
+    }
+
     /// The run's frozen reference version, as recorded durably.
     pub fn reference_version(&self) -> &gauntlet_domain::ReferenceVersion {
         self.run.reference_version()
@@ -535,6 +550,16 @@ impl GovernedVerification {
                     rung_identity.name(),
                     rung.kind().position()
                 );
+                // Shadow judgment (issue #46): AFTER the ladder decided, and
+                // only over a deterministic decision — the model never
+                // shadows itself. The verdict is data; it cannot reach the
+                // record below. The model rung supports every requirement.
+                let shadow = match &self.shadow {
+                    Some(judge) if rung.kind().deterministic() => {
+                        Some(judge.judge(&dispatched, self.iteration_no, deadline))
+                    }
+                    _ => None,
+                };
                 // An instrument-returned INCONCLUSIVE carries NO §14.3
                 // class: the instrument could not decide the content, which
                 // is a different uncertainty than a binding failure (the
@@ -553,6 +578,7 @@ impl GovernedVerification {
                     ),
                     domain_record: record,
                     evidence: self.evidence.clone(),
+                    shadow,
                 })
             }
             LadderDecision::EvidenceAbsent { locator, rung } => {
@@ -595,6 +621,7 @@ impl GovernedVerification {
                             .expect("the rung's name is a validated instrument name"),
                     ),
                     evidence: self.evidence.clone(),
+                    shadow: None,
                 })
             }
         }
@@ -846,6 +873,7 @@ impl GovernedVerification {
                 InstrumentName::new("verification-chain").expect("plain token"),
             ),
             evidence: self.evidence.clone(),
+            shadow: None,
         }
     }
 
@@ -921,6 +949,9 @@ pub struct VerifiedClaim {
     document: VerificationRecordDoc,
     domain_record: VerificationRecord,
     evidence: Arc<dyn EvidenceStore>,
+    /// The shadow model verdict over this (deterministically decided)
+    /// claim, when shadow judging is on. Observation only.
+    shadow: Option<ShadowVerdict>,
 }
 
 impl VerifiedClaim {
@@ -933,6 +964,12 @@ impl VerifiedClaim {
     /// The lossy §5.3.6 domain record.
     pub fn domain_record(&self) -> &VerificationRecord {
         &self.domain_record
+    }
+
+    /// The shadow model verdict, when shadow judging was on and a
+    /// deterministic rung decided this claim. Never an input to settlement.
+    pub fn shadow_verdict(&self) -> Option<&ShadowVerdict> {
+        self.shadow.as_ref()
     }
 
     /// The evidence store of the chain that minted this claim — the only

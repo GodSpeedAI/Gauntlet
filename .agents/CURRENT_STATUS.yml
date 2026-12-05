@@ -36,6 +36,24 @@ native_distribution:
     crates/gauntlet-cli/tests; projections.db battery-mutation hermeticity quirk, restored
     to committed SHA each run; universal pkg workbench arm64-only, disclosed).
 
+model_shadow_labels_46:
+  status: implemented_pending_ci
+  updated: "2026-12-05"
+  in_flight: ".agents/reports/model-shadow-labels-46/IN-FLIGHT.md"
+  branch: feat/46-model-shadow-labels
+  issue: "https://github.com/GodSpeedAI/Gauntlet/issues/46"
+  scope: >-
+    Opt-in shadow model judgment (verification.model_shadow, default off): record the model
+    rung's verdict beside each deterministically decided claim as model_judgment_observation@v1,
+    with an automatic deterministic:<instrument> judgment_label@v1; `gauntlet label` (owner label,
+    append-only) and `gauntlet judgments` (list). The shadow never decides or settles.
+  verification: >-
+    Remote builds only. ports 140 pass; app lib 749 pass; clippy -D warnings clean on ports, app,
+    state-postgres, cli; cli lib 49 + cli_surface 5 pass. Postgres-backed tests NOT_RUN locally.
+  residuals: >-
+    Postgres store tests and compose_teeth need a database (CI). Live production runner under the
+    shadow judge not exercised; failures surface as ERROR observations.
+
 needle_navigation_proving:
   status: settled
   updated: "2026-09-19"

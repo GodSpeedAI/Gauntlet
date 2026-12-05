@@ -28,6 +28,7 @@ pub mod fabric_cmd;
 pub mod fabric_compose;
 pub mod improve_cmd;
 pub mod init_cmd;
+pub mod judgment_cmd;
 pub mod operator_action;
 pub mod reference_cmd;
 pub mod reference_lock;
@@ -87,6 +88,8 @@ pub fn run_cli(args: &[String]) -> ExitCode {
         Some("skills") => skills_cmd::run(&args[1..]),
         Some("improve") => improve_cmd::run(&args[1..]),
         Some("export") => state_cmd::export(&args[1..]),
+        Some("judgments") => judgment_cmd::judgments(&args[1..]),
+        Some("label") => judgment_cmd::label(&args[1..]),
         Some("deliver") => deliver_cmd::run(&args[1..]),
         Some("fabric") => fabric_cmd::run(&args[1..]),
         Some(other) => {
@@ -140,6 +143,8 @@ fn usage() {
     println!("       gauntlet improve promote <revision>");
     println!("       gauntlet improve rollback <revision>");
     println!("       gauntlet export --run <run-id> [--out <path>]");
+    println!("       gauntlet judgments [--run <run-id>] [--unlabelled] [--json]");
+    println!("       gauntlet label <observation-id> --truth pass|fail [--note <text>]");
     println!("       gauntlet deliver [--run <run-id>] [--apply]");
     println!(
         "       gauntlet fabric admit-root --state <dir> --run <run-id> --fabric-dir <dir> \

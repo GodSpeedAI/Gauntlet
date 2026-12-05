@@ -198,6 +198,48 @@ gauntlet export --run <run-id> [--out <path>]
 
 ---
 
+### `gauntlet judgments`
+Lists the shadow model judgments a run recorded (`verification.model_shadow`,
+see [configuration](configuration.md)), each with its ground-truth label.
+
+```text
+gauntlet judgments [--run <run-id>] [--unlabelled] [--json]
+```
+
+- Lists every recorded `model_judgment_observation@v1` (all runs, or one with
+  `--run`), joined with its `judgment_label@v1` if any. `--unlabelled` keeps
+  exactly the observations that have no label yet.
+- Text output is one line per observation: `judgment: observation=<id>
+  run=<run-id> iteration=<n> unit=<unit-id> model_outcome=<PASS|FAIL|INCONCLUSIVE|ERROR>
+  label=<PASS|FAIL|none> label_source=<source|none>`. With `--json`, one JSON
+  object per line, `{"observation": {...}, "label": {...}|null}`, each document
+  exactly as stored.
+- Read-only. With shadow mode off nothing is recorded and the list is empty.
+- **Implementation**: [`crates/gauntlet-cli/src/judgment_cmd.rs`](../../crates/gauntlet-cli/src/judgment_cmd.rs).
+
+---
+
+### `gauntlet label`
+Writes the owner's ground-truth label for one shadow observation.
+
+```text
+gauntlet label <observation-id> --truth pass|fail [--note <text>]
+```
+
+- Appends a `judgment_label@v1` with `label_source = "owner"` and
+  `labelled_by` the login name (`$USER`, else `owner`).
+- Labels are append-only: an observation that already carries a label,
+  including the automatic `deterministic:<instrument>` label written when a
+  deterministic rung decided the claim, is refused with exit `1` and a message
+  naming the existing label. An unknown observation id is refused the same
+  way. There is no overwrite.
+- The model never writes labels: the automatic label is read from the
+  deterministic rung's decided PASS or FAIL, and an owner label comes only from
+  this command.
+- **Implementation**: [`crates/gauntlet-cli/src/judgment_cmd.rs`](../../crates/gauntlet-cli/src/judgment_cmd.rs).
+
+---
+
 ### `gauntlet deliver`
 Delivers a run's settled work product — the run-scoped integration tree
 the controller promotes settled units into (plan §W5) — out of

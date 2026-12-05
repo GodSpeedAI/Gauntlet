@@ -44,6 +44,7 @@ use gauntlet_ports::agent_runner::{
 };
 use gauntlet_ports::deadline::Deadline;
 use gauntlet_ports::id_generator::IdGenerator;
+use gauntlet_ports::model_judgment::{ModelOutcome, cap_detail};
 use gauntlet_ports::observer::InstrumentIdentity;
 use gauntlet_ports::verification_record::{VERIFICATION_RECORD_SCHEMA, VerificationRecordDoc};
 use gauntlet_ports::verifier::{VerificationRequest, Verifier, VerifierError};
@@ -479,12 +480,18 @@ impl ModelRung {
     }
 }
 
-impl Verifier for ModelRung {
-    fn verify(
+impl ModelRung {
+    /// Dispatches the claim to the runner and returns the model's strictly
+    /// parsed `verification_record@v1` payload after the dispatch-identity
+    /// cross-checks (invocation, run, role, iteration, envelope digest).
+    /// The payload is NOT yet adopted: [`adopt_model_decision`] binds it to
+    /// the claim. Shared by the deciding rung ([`Verifier::verify`]) and the
+    /// shadow judge ([`ModelShadow::judge`]) so both exercise one dispatch.
+    fn judge_document(
         &self,
         claim: &VerificationRequest,
         deadline: Deadline,
-    ) -> Result<VerificationRecord, VerifierError> {
+    ) -> Result<VerificationRecordDoc, VerifierError> {
         let invocation_id = self.ids.invocation_id();
         let context = verifier_envelope(claim);
         let spec = RoleInvocationSpec {
@@ -613,7 +620,18 @@ impl Verifier for ModelRung {
                 detail: format!("the model rung's payload is not {VERIFICATION_RECORD_SCHEMA}"),
             });
         };
-        adopt_model_decision(document, claim, self.iteration_no)
+        Ok((**document).clone())
+    }
+}
+
+impl Verifier for ModelRung {
+    fn verify(
+        &self,
+        claim: &VerificationRequest,
+        deadline: Deadline,
+    ) -> Result<VerificationRecord, VerifierError> {
+        let document = self.judge_document(claim, deadline)?;
+        adopt_model_decision(&document, claim, self.iteration_no)
     }
 
     fn is_deterministic(&self) -> bool {
@@ -633,6 +651,104 @@ impl Verifier for ModelRung {
         // deterministic rungs.
         true
     }
+}
+
+// ---------------------------------------------------------------------------
+// Shadow judgment (issue #46): the model rung's verdict as an OBSERVATION
+// ---------------------------------------------------------------------------
+
+/// What one shadow judgment produced — data only. It carries no
+/// [`VerificationRecord`] and no authority: nothing downstream can settle,
+/// decide, or label from it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShadowVerdict {
+    pub outcome: ModelOutcome,
+    /// The model's rationale (capped) or, for `ERROR`, why the shadow
+    /// failed.
+    pub detail: String,
+    pub runner: String,
+    pub model: String,
+    pub prompt_sha256: String,
+    pub input_sha256: String,
+}
+
+/// Judges a claim a deterministic rung already decided, through the same
+/// dispatch and the same `verifier_envelope` inputs the model rung uses.
+/// Every failure (runner error, timeout, unparsable or mis-bound result)
+/// becomes an `ERROR` verdict: a shadow failure never propagates.
+///
+/// Sealed like the ladder's own constructors: it exists only at the audited
+/// composition seam and in this crate's tests.
+pub struct ModelShadow {
+    runner: Arc<dyn AgentRunner>,
+    ids: Arc<dyn IdGenerator>,
+    model_hint: Option<ModelIdentity>,
+    budget_slice: Budget,
+    runner_name: String,
+}
+
+impl ModelShadow {
+    #[cfg(any(test, feature = "composition"))]
+    pub fn new(
+        runner: Arc<dyn AgentRunner>,
+        ids: Arc<dyn IdGenerator>,
+        model_hint: Option<ModelIdentity>,
+        budget_slice: Budget,
+        runner_name: String,
+    ) -> Self {
+        Self {
+            runner,
+            ids,
+            model_hint,
+            budget_slice,
+            runner_name,
+        }
+    }
+
+    /// Judges `claim` at the governed `iteration_no`.
+    pub(crate) fn judge(
+        &self,
+        claim: &VerificationRequest,
+        iteration_no: IterationNo,
+        deadline: Deadline,
+    ) -> ShadowVerdict {
+        let rung = ModelRung {
+            runner: self.runner.clone(),
+            ids: self.ids.clone(),
+            model_hint: self.model_hint.clone(),
+            budget_slice: self.budget_slice.clone(),
+            iteration_no,
+        };
+        let (outcome, detail) = match rung.judge_document(claim, deadline).and_then(|document| {
+            adopt_model_decision(&document, claim, iteration_no)?;
+            Ok(document)
+        }) {
+            Ok(document) => (
+                ModelOutcome::from(document.outcome()),
+                document.detail().to_owned(),
+            ),
+            Err(VerifierError::InstrumentFailed { detail }) => (ModelOutcome::Error, detail),
+            Err(other) => (ModelOutcome::Error, format!("{other:?}")),
+        };
+        ShadowVerdict {
+            outcome,
+            detail: cap_detail(&detail),
+            runner: self.runner_name.clone(),
+            model: self
+                .model_hint
+                .as_ref()
+                .map_or_else(|| "unspecified".to_owned(), ToString::to_string),
+            prompt_sha256: sha256_hex(VERIFIER_PROMPT.as_bytes()),
+            input_sha256: sha256_hex(verifier_envelope(claim).body().as_bytes()),
+        }
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Adopts the model's strictly-parsed B.5 decision. Model output is
@@ -759,6 +875,7 @@ mod tests {
         AgentError, AgentRunner, InvocationHandle, InvocationStatus, RoleInvocationSpec,
     };
     use gauntlet_ports::observer::InstrumentIdentity;
+    use gauntlet_ports::state_store::StateStore;
     use gauntlet_ports::verification_record::{
         BindingClass, RequirementDoc, VerificationContent, VerificationRecordDoc,
         VerifyingInstrument,
@@ -1252,6 +1369,420 @@ mod tests {
             budget(),
             governed_iteration(),
         )
+    }
+
+    fn shadow(script: RungScript) -> super::ModelShadow {
+        super::ModelShadow::new(
+            #[allow(clippy::arc_with_non_send_sync)]
+            Arc::new(ScriptedVerifierRunner::new(script)),
+            Arc::new(SeededIds::new()),
+            None,
+            budget(),
+            "runner-one".to_owned(),
+        )
+    }
+
+    #[test]
+    fn a_shadow_judgment_keeps_the_models_rationale_and_binds_identity_and_digests() {
+        let claim = request(EvidenceKind::TestReport);
+        let verdict = shadow(RungScript::Pass).judge(&claim, governed_iteration(), bound());
+        assert_eq!(
+            verdict.outcome,
+            gauntlet_ports::model_judgment::ModelOutcome::Pass
+        );
+        assert_eq!(verdict.detail, "the scripted verifier's judgment");
+        assert_eq!(verdict.runner, "runner-one");
+        assert_eq!(verdict.model, "unspecified");
+        assert_eq!(verdict.prompt_sha256.len(), 64);
+        assert_eq!(verdict.input_sha256.len(), 64);
+        assert_ne!(verdict.prompt_sha256, verdict.input_sha256);
+        // The input digest is a function of the claim alone: the same
+        // claim digests identically, a different claim does not.
+        let again = shadow(RungScript::Pass).judge(&claim, governed_iteration(), bound());
+        assert_eq!(again.input_sha256, verdict.input_sha256);
+        let mut other = request(EvidenceKind::TestReport);
+        other.claim = "another claim".to_owned();
+        let other = shadow(RungScript::Pass).judge(&other, governed_iteration(), bound());
+        assert_ne!(other.input_sha256, verdict.input_sha256);
+    }
+
+    #[test]
+    fn a_shadow_inconclusive_verdict_is_recorded_as_inconclusive() {
+        let verdict = shadow(RungScript::InconclusiveStale).judge(
+            &request(EvidenceKind::TestReport),
+            governed_iteration(),
+            bound(),
+        );
+        assert_eq!(
+            verdict.outcome,
+            gauntlet_ports::model_judgment::ModelOutcome::Inconclusive
+        );
+    }
+
+    #[test]
+    fn every_shadow_failure_becomes_an_error_verdict_never_a_panic_or_a_refusal() {
+        for script in [
+            RungScript::WrongPayload,
+            RungScript::ForeignInvocation,
+            RungScript::DeterministicLie,
+            RungScript::NeverTerminal,
+            RungScript::WrongRole,
+            RungScript::WrongIteration,
+        ] {
+            let verdict = shadow(script).judge(
+                &request(EvidenceKind::TestReport),
+                governed_iteration(),
+                bound(),
+            );
+            assert_eq!(
+                verdict.outcome,
+                gauntlet_ports::model_judgment::ModelOutcome::Error,
+                "{script:?}"
+            );
+            assert!(!verdict.detail.is_empty(), "{script:?}");
+        }
+    }
+
+    // ---- shadow judgment end to end (issue #46) ---------------------------
+
+    struct FixedClock;
+
+    impl gauntlet_ports::clock::Clock for FixedClock {
+        fn now(&self) -> EpochSeconds {
+            EpochSeconds::new(BASE_INSTANT + 50)
+        }
+        fn sleep_until(&self, _: EpochSeconds) -> Result<(), gauntlet_ports::clock::ClockError> {
+            Ok(())
+        }
+    }
+
+    /// A deterministic rung that DECIDES FAIL for its locator.
+    struct FailingVerifier;
+
+    impl Verifier for FailingVerifier {
+        fn verify(
+            &self,
+            claim: &VerificationRequest,
+            _: gauntlet_ports::deadline::Deadline,
+        ) -> Result<gauntlet_domain::VerificationRecord, VerifierError> {
+            Ok(gauntlet_domain::VerificationRecord::new(
+                claim.id.clone(),
+                claim.run_id.clone(),
+                claim.unit_id.clone(),
+                gauntlet_domain::EvidenceRef::new(claim.evidence.as_str()).expect("ref"),
+                Outcome::Fail,
+                InstrumentName::new("fixture-verifier").expect("name"),
+            ))
+        }
+        fn is_deterministic(&self) -> bool {
+            true
+        }
+        fn instrument(&self) -> InstrumentIdentity {
+            InstrumentIdentity::new(
+                InstrumentName::new("fixture-verifier").expect("name"),
+                "1".to_owned(),
+            )
+        }
+        fn supports(&self, requirement: &EvidenceRequirement) -> bool {
+            requirement.kind() == EvidenceKind::TestReport
+        }
+    }
+
+    /// One governed verification over the fixture run, with the evidence at
+    /// the unit's locator fresh at iteration 2, a deterministic rung that
+    /// PASSes (or FAILs), and the shadow judge scripted as given.
+    struct Chain {
+        state: Arc<VerifyingState>,
+        governed: super::super::authority::GovernedVerification,
+    }
+
+    fn chain(deterministic_fails: bool, shadow_script: Option<RungScript>) -> Chain {
+        let (state, evidence) = authority_parts();
+        state.record(
+            "evd-good",
+            "fixture-report-verifier",
+            "fixture-report-locator",
+            2,
+            b"test report bytes",
+        );
+        evidence.insert("evd-good", b"test report bytes");
+        state.checkpoint_at(2);
+        let rung: Arc<dyn Verifier> = if deterministic_fails {
+            Arc::new(FailingVerifier)
+        } else {
+            Arc::new(FakeDeterministicVerifier {
+                name: "fixture-verifier",
+                kinds: &[EvidenceKind::TestReport],
+                passing: vec!["fixture-report-locator".to_owned()],
+            })
+        };
+        let ladder = Ladder::new(vec![LadderRung::new(RungKind::TestReport, rung)])
+            .expect("a single-rung ladder");
+        let authority = super::super::authority::VerificationAuthority::new(
+            state.clone(),
+            evidence,
+            Arc::new(SeededIds::new()),
+        );
+        let mut governed = authority
+            .for_run(
+                &RunId::new(RUN_ULID).expect("fixture run"),
+                IterationNo::new(2).expect("1-based"),
+                ladder,
+                state.workspace_root().to_owned(),
+                bound(),
+            )
+            .expect("the fixture run opens");
+        if let Some(script) = shadow_script {
+            #[allow(clippy::arc_with_non_send_sync)]
+            let judge = Arc::new(shadow_at(script));
+            governed = governed.with_shadow(judge);
+        }
+        Chain { state, governed }
+    }
+
+    fn shadow_at(script: RungScript) -> super::ModelShadow {
+        // The scripted runner echoes the dispatch's iteration, so the
+        // shadow judges at the governed iteration 2 the chain passes it.
+        shadow(script)
+    }
+
+    fn unit_claim() -> VerificationRequest {
+        request(EvidenceKind::TestReport)
+    }
+
+    fn recorder(state: &Arc<VerifyingState>) -> super::super::shadow::ShadowRecorder {
+        super::super::shadow::ShadowRecorder::new(
+            state.clone(),
+            Arc::new(SeededIds::new()),
+            Arc::new(FixedClock),
+        )
+    }
+
+    #[test]
+    fn with_shadow_off_a_claim_carries_no_verdict_and_nothing_is_recorded() {
+        let c = chain(false, None);
+        let claim = c
+            .governed
+            .verify_claim(&unit_claim(), bound())
+            .expect("claim");
+        assert!(claim.shadow_verdict().is_none());
+        assert_eq!(
+            recorder(&c.state)
+                .record(&claim, bound())
+                .expect("nothing to record"),
+            None
+        );
+        assert!(
+            c.state
+                .model_judgment_observations(None, bound())
+                .expect("read")
+                .is_empty()
+        );
+        assert!(
+            c.state
+                .judgment_labels(None, bound())
+                .expect("read")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn shadow_on_never_changes_the_decided_record() {
+        let off = chain(false, None)
+            .governed
+            .verify_claim(&unit_claim(), bound())
+            .expect("claim");
+        let on = chain(false, Some(RungScript::InconclusiveStale))
+            .governed
+            .verify_claim(&unit_claim(), bound())
+            .expect("claim");
+        // The model said INCONCLUSIVE; the decided record is byte-identical.
+        assert_eq!(on.record().to_json(), off.record().to_json());
+        assert_eq!(on.domain_record(), off.domain_record());
+        assert_eq!(on.record().outcome(), Outcome::Pass);
+        assert!(on.shadow_verdict().is_some());
+    }
+
+    #[test]
+    fn a_deterministically_decided_claim_yields_one_observation_and_one_automatic_label() {
+        let c = chain(false, Some(RungScript::Pass));
+        let claim = c
+            .governed
+            .verify_claim(&unit_claim(), bound())
+            .expect("claim");
+        let id = recorder(&c.state)
+            .record(&claim, bound())
+            .expect("recorded")
+            .expect("an observation id");
+        let observations = c
+            .state
+            .model_judgment_observations(None, bound())
+            .expect("read");
+        assert_eq!(observations.len(), 1);
+        let observed = observations[0].content();
+        assert_eq!(observed.observation_id, id);
+        assert_eq!(
+            observed.verification_ref.as_str(),
+            claim.record().verification().as_str()
+        );
+        assert_eq!(observed.unit_id.as_str(), "AK-9001");
+        assert_eq!(observed.iteration_no.get(), 2);
+        assert_eq!(
+            observed.model_outcome,
+            gauntlet_ports::model_judgment::ModelOutcome::Pass
+        );
+        assert_eq!(observed.detail, "the scripted verifier's judgment");
+        let labels = c.state.judgment_labels(None, bound()).expect("read");
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[0].observation_id(), id);
+        assert_eq!(
+            labels[0].truth(),
+            gauntlet_ports::model_judgment::Truth::Pass
+        );
+        assert_eq!(labels[0].label_source(), "deterministic:fixture-verifier");
+    }
+
+    #[test]
+    fn a_deterministic_fail_labels_the_observation_fail_whatever_the_model_said() {
+        let c = chain(true, Some(RungScript::Pass));
+        let claim = c
+            .governed
+            .verify_claim(&unit_claim(), bound())
+            .expect("claim");
+        assert_eq!(claim.record().outcome(), Outcome::Fail);
+        recorder(&c.state)
+            .record(&claim, bound())
+            .expect("recorded");
+        let labels = c.state.judgment_labels(None, bound()).expect("read");
+        assert_eq!(
+            labels[0].truth(),
+            gauntlet_ports::model_judgment::Truth::Fail
+        );
+        // The model said PASS: a false acceptance, now measurable.
+        let observations = c
+            .state
+            .model_judgment_observations(None, bound())
+            .expect("read");
+        assert_eq!(
+            observations[0].content().model_outcome,
+            gauntlet_ports::model_judgment::ModelOutcome::Pass
+        );
+    }
+
+    #[test]
+    fn a_runner_failure_is_an_error_observation_and_the_claim_still_decides() {
+        let c = chain(false, Some(RungScript::NeverTerminal));
+        let claim = c
+            .governed
+            .verify_claim(&unit_claim(), bound())
+            .expect("the shadow failure does not fail verification");
+        assert_eq!(claim.record().outcome(), Outcome::Pass);
+        recorder(&c.state)
+            .record(&claim, bound())
+            .expect("recorded");
+        let observations = c
+            .state
+            .model_judgment_observations(None, bound())
+            .expect("read");
+        assert_eq!(
+            observations[0].content().model_outcome,
+            gauntlet_ports::model_judgment::ModelOutcome::Error
+        );
+        // The ruler is still the deterministic rung's.
+        assert_eq!(
+            c.state.judgment_labels(None, bound()).expect("read").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn the_owner_labels_an_unlabelled_observation_once_and_listing_follows() {
+        use super::super::shadow::{LabelRefusal, label_owner, list_judgments};
+        use gauntlet_ports::model_judgment::Truth;
+        let c = chain(false, Some(RungScript::Pass));
+        let claim = c
+            .governed
+            .verify_claim(&unit_claim(), bound())
+            .expect("claim");
+        let id = recorder(&c.state)
+            .record(&claim, bound())
+            .expect("ok")
+            .expect("id");
+        // Already auto-labelled: the owner is refused with a clear message.
+        let refused = label_owner(
+            c.state.as_ref(),
+            &FixedClock,
+            &id,
+            Truth::Fail,
+            "owner-name",
+            None,
+            bound(),
+        )
+        .expect_err("second label refused");
+        assert!(matches!(refused, LabelRefusal::AlreadyLabelled { .. }));
+        assert!(refused.to_string().contains("append-only"));
+        assert!(matches!(
+            label_owner(
+                c.state.as_ref(),
+                &FixedClock,
+                "mjo-nope",
+                Truth::Pass,
+                "o",
+                None,
+                bound()
+            ),
+            Err(LabelRefusal::UnknownObservation { .. })
+        ));
+        // An inconclusive-decided observation has no automatic label; the
+        // owner labels it once, and `unlabelled` lists exactly the rest.
+        let orphan = gauntlet_ports::model_judgment::ModelJudgmentObservationDoc::new(
+            gauntlet_ports::model_judgment::ModelJudgmentObservationContent {
+                observation_id: "mjo-orphan".to_owned(),
+                ..c.state
+                    .model_judgment_observations(None, bound())
+                    .expect("read")[0]
+                    .content()
+                    .clone()
+            },
+        )
+        .expect("valid");
+        c.state
+            .record_model_judgment_observation(&orphan, bound())
+            .expect("recorded");
+        let unlabelled = list_judgments(c.state.as_ref(), None, true, bound()).expect("list");
+        assert_eq!(unlabelled.len(), 1);
+        assert_eq!(unlabelled[0].observation.observation_id(), "mjo-orphan");
+        let label = label_owner(
+            c.state.as_ref(),
+            &FixedClock,
+            "mjo-orphan",
+            Truth::Fail,
+            "owner-name",
+            Some("hand checked".to_owned()),
+            bound(),
+        )
+        .expect("owner label written");
+        assert_eq!(label.label_source(), "owner");
+        assert!(
+            list_judgments(c.state.as_ref(), None, true, bound())
+                .expect("list")
+                .is_empty()
+        );
+        let all = list_judgments(c.state.as_ref(), None, false, bound()).expect("list");
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().all(|row| row.label.is_some()));
+        assert!(matches!(
+            label_owner(
+                c.state.as_ref(),
+                &FixedClock,
+                "mjo-orphan",
+                Truth::Pass,
+                "o",
+                None,
+                bound()
+            ),
+            Err(LabelRefusal::AlreadyLabelled { .. })
+        ));
     }
 
     #[test]
