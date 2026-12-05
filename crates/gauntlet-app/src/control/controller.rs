@@ -9535,6 +9535,7 @@ mod tests {
             )
             .expect("budget"),
             "shadow-fixture".to_owned(),
+            crate::verify::ShadowTimings::default(),
         ));
         let Composed {
             controller,

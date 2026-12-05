@@ -878,6 +878,10 @@ fn compose_model_shadow(
         model,
         budget,
         token,
+        gauntlet_app::verify::ShadowTimings {
+            poll_interval_secs: context.effective.model_shadow_poll_interval_secs,
+            window_secs: context.effective.model_shadow_window_secs,
+        },
     ))
 }
 

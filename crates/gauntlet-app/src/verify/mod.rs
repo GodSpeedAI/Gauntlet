@@ -71,8 +71,8 @@ pub use authority::{
     VerifiedClaim,
 };
 pub use ladder::{
-    Ladder, LadderError, LadderRung, ModelRung, ModelShadow, RungKind, ShadowVerdict,
-    VERIFIER_PROMPT,
+    Ladder, LadderError, LadderRung, ModelRung, ModelShadow, RungKind, ShadowTimings,
+    ShadowVerdict, VERIFIER_PROMPT,
 };
 pub use precondition::{PreconditionFailure, SettlementReadiness, settlement_precondition};
 

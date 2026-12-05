@@ -60,15 +60,30 @@ pub const MODEL_RUNG_NAME: &str = "gauntlet-verify-model";
 /// carries the real deadline).
 pub const PROBE_CEILING: u32 = 24;
 
-/// The shadow judge's wait between polls (the port's `poll` is a
-/// non-blocking peek; "a blocking wait belongs to the caller").
-pub const SHADOW_POLL_WAIT_SECS: u64 = 5;
+/// The shadow judge's pacing, from configuration
+/// (`verification.model_shadow_poll_interval_secs` and
+/// `verification.model_shadow_window_secs`; spec §8.1: timeouts and
+/// intervals are configuration, never code).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShadowTimings {
+    /// The wait between polls (the port's `poll` is a non-blocking peek; "a
+    /// blocking wait belongs to the caller").
+    pub poll_interval_secs: u64,
+    /// The shadow judge's OWN time window: a shadow is an observation and
+    /// may never hold the run loop longer than this, whatever the caller's
+    /// operation bound is.
+    pub window_secs: u64,
+}
 
-/// The shadow judge's OWN time window: a shadow is an observation and may
-/// never hold the run loop longer than this, whatever the caller's
-/// operation bound is. Below `PROBE_CEILING * SHADOW_POLL_WAIT_SECS` so the
-/// window, not the poll count, is the binding bound on a live clock.
-pub const SHADOW_WINDOW_SECS: u64 = 100;
+impl Default for ShadowTimings {
+    /// The configuration defaults (`config::defaults`).
+    fn default() -> Self {
+        Self {
+            poll_interval_secs: crate::config::defaults::MODEL_SHADOW_POLL_INTERVAL_SECS,
+            window_secs: crate::config::defaults::MODEL_SHADOW_WINDOW_SECS,
+        }
+    }
+}
 
 /// The standard verifier instruction (spec §14.1: a verifier "answers
 /// exactly one question per claim").
@@ -538,7 +553,7 @@ impl ModelRung {
                     .clock
                     .now()
                     .get()
-                    .saturating_add(SHADOW_POLL_WAIT_SECS);
+                    .saturating_add(pacing.poll_interval_secs);
                 pacing
                     .clock
                     .sleep_until(gauntlet_domain::EpochSeconds::new(wake))
@@ -736,6 +751,7 @@ pub struct ShadowVerdict {
 struct ShadowPacing<'a> {
     clock: &'a dyn Clock,
     window: Deadline,
+    poll_interval_secs: u64,
 }
 
 /// Sealed like the ladder's own constructors: it exists only at the audited
@@ -747,6 +763,7 @@ pub struct ModelShadow {
     model_hint: Option<ModelIdentity>,
     budget_slice: Budget,
     runner_name: String,
+    timings: ShadowTimings,
 }
 
 impl ModelShadow {
@@ -758,6 +775,7 @@ impl ModelShadow {
         model_hint: Option<ModelIdentity>,
         budget_slice: Budget,
         runner_name: String,
+        timings: ShadowTimings,
     ) -> Self {
         Self {
             runner,
@@ -766,6 +784,7 @@ impl ModelShadow {
             model_hint,
             budget_slice,
             runner_name,
+            timings,
         }
     }
 
@@ -784,13 +803,18 @@ impl ModelShadow {
             iteration_no,
         };
         // The shadow's own window: never later than the caller's bound.
-        let own = self.clock.now().get().saturating_add(SHADOW_WINDOW_SECS);
+        let own = self
+            .clock
+            .now()
+            .get()
+            .saturating_add(self.timings.window_secs);
         let window = Deadline::at_epoch(gauntlet_domain::EpochSeconds::new(
             own.min(deadline.instant().get()),
         ));
         let pacing = ShadowPacing {
             clock: self.clock.as_ref(),
             window,
+            poll_interval_secs: self.timings.poll_interval_secs,
         };
         let (outcome, detail) = match rung
             .judge_document(claim, deadline, Some(&pacing))
@@ -1481,6 +1505,10 @@ mod tests {
         )
     }
 
+    fn test_timings() -> super::ShadowTimings {
+        super::ShadowTimings::default()
+    }
+
     fn shadow(script: RungScript) -> super::ModelShadow {
         super::ModelShadow::new(
             #[allow(clippy::arc_with_non_send_sync)]
@@ -1490,6 +1518,7 @@ mod tests {
             None,
             budget(),
             "runner-one".to_owned(),
+            test_timings(),
         )
     }
 
@@ -1509,6 +1538,7 @@ mod tests {
             None,
             budget(),
             "runner-one".to_owned(),
+            test_timings(),
         );
         (judge, runner)
     }

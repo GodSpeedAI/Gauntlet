@@ -176,9 +176,9 @@ impl fmt::Display for Truth {
 }
 
 /// Caps model-produced text at [`MODEL_JUDGMENT_DETAIL_CAP`] bytes and
-/// replaces every NUL (U+0000) with U+FFFD: Postgres `jsonb` refuses
-/// `\u0000`, so one NUL in a rationale would fail the whole observation
-/// insert (the partial unique index casts the payload to `jsonb`).
+/// replaces every NUL (U+0000) with U+FFFD: a store that indexes the payload
+/// as structured JSON refuses `\u0000`, so one NUL in a rationale would fail
+/// the whole observation insert.
 pub fn cap_detail(detail: &str) -> String {
     let detail = detail.replace('\0', "\u{FFFD}");
     if detail.len() <= MODEL_JUDGMENT_DETAIL_CAP {
