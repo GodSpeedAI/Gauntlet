@@ -106,8 +106,12 @@ impl Verifier for ClaimTokenVerifier {
             return Err(unsupported("the workspace has no Rust source under src/"));
         };
         let outcome = match check_claim_tokens(&claim.claim, Some(&sources)) {
-            TokenVerdict::Pass => Outcome::Pass,
             TokenVerdict::Fail { .. } => Outcome::Fail,
+            TokenVerdict::Pass => {
+                return Err(unsupported(
+                    "every named marker is live; the veto stands aside",
+                ));
+            }
             TokenVerdict::Unresolved => return Err(unsupported("the claim is unresolved")),
         };
         Ok(VerificationRecord::new(
@@ -485,13 +489,13 @@ mod tests {
     }
 
     #[test]
-    fn the_rung_decides_a_qualified_claim_from_the_workspace_source() {
+    fn the_rung_vetoes_a_missing_marker_and_stands_aside_for_a_pass() {
         let good = workspace_with(Some(&format!("{X}\n{Y}\n")));
         let bad = workspace_with(Some(&format!("{}\n{Y}\n", line_comment(X))));
-        let pass = ClaimTokenVerifier::new(good)
-            .verify(&request_for(CLAIM), bound())
-            .expect("decided");
-        assert_eq!(pass.outcome(), Outcome::Pass);
+        assert!(matches!(
+            ClaimTokenVerifier::new(good).verify(&request_for(CLAIM), bound()),
+            Err(VerifierError::RequirementUnsupported { .. })
+        ));
         let fail = ClaimTokenVerifier::new(bad)
             .verify(&request_for(CLAIM), bound())
             .expect("decided");

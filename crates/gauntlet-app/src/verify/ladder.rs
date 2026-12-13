@@ -104,10 +104,12 @@ pub enum RungKind {
     CommandExitCode,
     /// §14.2 position 4: focused test.
     TestReport,
-    /// §14.2 position 5: claim-token check (SEA-Forge#173) - decides only the
-    /// qualified claim kind "the source declares the versioned marker
-    /// constants the claim names"; any other claim is declined at dispatch
-    /// and falls through to the next rung (ultimately the model judgment).
+    /// §14.2 position 0: claim-token VETO (SEA-Forge#173), ahead of rungs 1-4.
+    /// For the qualified claim kind "the source declares the versioned marker
+    /// constants the claim names" it can only decide FAIL (a named marker is
+    /// missing or not live). A pass, or any claim outside that kind, is
+    /// declined at dispatch and the ladder proceeds unchanged. It never adds
+    /// an acceptance.
     ClaimTokens,
     /// §14.2 position 10: model judgment — the rung of last resort, always
     /// flagged non-deterministic on the records it mints.
@@ -123,7 +125,7 @@ impl RungKind {
             Self::SchemaCheck => 2,
             Self::CommandExitCode => 3,
             Self::TestReport => 4,
-            Self::ClaimTokens => 5,
+            Self::ClaimTokens => 0,
             Self::ModelJudgment => 10,
         }
     }
@@ -1723,7 +1725,40 @@ mod tests {
 
     // ---- the claim-token rung inside the ladder (SEA-Forge#173) -----------
 
-    fn token_ladder(source: Option<&str>) -> (Ladder, Arc<ScriptedVerifierRunner>) {
+    /// The declared deterministic check, stubbed: always accepts (the
+    /// fixture check's false-acceptance shape).
+    struct AcceptingCheck;
+
+    impl Verifier for AcceptingCheck {
+        fn verify(
+            &self,
+            claim: &VerificationRequest,
+            _deadline: gauntlet_ports::deadline::Deadline,
+        ) -> Result<gauntlet_domain::VerificationRecord, VerifierError> {
+            Ok(gauntlet_domain::VerificationRecord::new(
+                claim.id.clone(),
+                claim.run_id.clone(),
+                claim.unit_id.clone(),
+                gauntlet_domain::EvidenceRef::new(claim.evidence.as_str()).expect("ref"),
+                gauntlet_domain::Outcome::Pass,
+                InstrumentName::new("declared-check").expect("name"),
+            ))
+        }
+        fn is_deterministic(&self) -> bool {
+            true
+        }
+        fn instrument(&self) -> InstrumentIdentity {
+            InstrumentIdentity::new(
+                InstrumentName::new("declared-check").expect("name"),
+                "1".to_owned(),
+            )
+        }
+        fn supports(&self, _requirement: &EvidenceRequirement) -> bool {
+            true
+        }
+    }
+
+    fn veto_ladder(source: Option<&str>) -> Ladder {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let root = std::env::temp_dir().join(format!(
             "gauntlet-ladder-tokens-{}-{}",
@@ -1734,6 +1769,77 @@ mod tests {
         if let Some(source) = source {
             std::fs::write(root.join("src").join("gadget.rs"), source).expect("source writes");
         }
+        Ladder::new(vec![
+            LadderRung::new(
+                RungKind::ClaimTokens,
+                Arc::new(crate::verify::claim_tokens::ClaimTokenVerifier::new(root)),
+            ),
+            LadderRung::new(RungKind::TestReport, Arc::new(AcceptingCheck)),
+        ])
+        .expect("the ladder is well formed")
+    }
+
+    const MARKER_CLAIM: &str = "the source preserves MARKER_ONE_V1 and adds MARKER_TWO_V1";
+    const BOTH_LIVE: &str = "pub const MARKER_ONE_V1: u8 = 1;\npub const MARKER_TWO_V1: u8 = 2;\n";
+
+    fn decided_by(ladder: &Ladder, claim_text: &str) -> (RungKind, gauntlet_domain::Outcome) {
+        let mut claim = request(EvidenceKind::TestReport);
+        claim.claim = claim_text.to_owned();
+        let super::LadderDecision::Decided { rung, record } =
+            ladder.select_and_verify(&claim, bound()).expect("decided")
+        else {
+            panic!("the claim is decided");
+        };
+        (rung.kind(), record.outcome())
+    }
+
+    #[test]
+    fn the_veto_fails_a_missing_marker_ahead_of_the_declared_check() {
+        // The declared check would accept; the veto decides FAIL first.
+        let ladder = veto_ladder(Some("pub const MARKER_ONE_V1: u8 = 1;\n"));
+        assert_eq!(
+            decided_by(&ladder, MARKER_CLAIM),
+            (RungKind::ClaimTokens, gauntlet_domain::Outcome::Fail)
+        );
+    }
+
+    #[test]
+    fn a_passing_or_declined_veto_leaves_the_declared_check_in_charge() {
+        // Every marker live: the veto stands aside, the declared check decides.
+        let live = veto_ladder(Some(BOTH_LIVE));
+        assert_eq!(
+            decided_by(&live, MARKER_CLAIM),
+            (RungKind::TestReport, gauntlet_domain::Outcome::Pass)
+        );
+        // No source: declined, the declared check decides.
+        let none = veto_ladder(None);
+        assert_eq!(
+            decided_by(&none, MARKER_CLAIM),
+            (RungKind::TestReport, gauntlet_domain::Outcome::Pass)
+        );
+    }
+
+    #[test]
+    fn claims_outside_the_qualified_kind_are_untouched_by_the_veto() {
+        // A missing-looking source cannot veto a claim that names no marker.
+        let ladder = veto_ladder(Some("fn main() {}\n"));
+        assert_eq!(
+            decided_by(&ladder, "the report shows the service is healthy"),
+            (RungKind::TestReport, gauntlet_domain::Outcome::Pass)
+        );
+    }
+
+    #[test]
+    fn an_undecided_claim_still_reaches_the_model_when_no_rung_decides_it() {
+        // Veto declines (no source) and there is no declared check: the
+        // model judgment decides, as before.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "gauntlet-ladder-tokens-model-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&root).expect("root");
         #[allow(clippy::arc_with_non_send_sync)]
         let runner = Arc::new(ScriptedVerifierRunner::new(RungScript::Pass));
         let model = ModelRung::new(
@@ -1750,53 +1856,10 @@ mod tests {
             ),
             model.rung(),
         ])
-        .expect("the ladder is well formed");
-        (ladder, runner)
-    }
-
-    const MARKER_CLAIM: &str = "the source preserves MARKER_ONE_V1 and adds MARKER_TWO_V1";
-
-    #[test]
-    fn a_qualified_claim_is_decided_by_the_token_rung_and_never_reaches_the_model() {
-        let source = "pub const MARKER_ONE_V1: u8 = 1;\npub const MARKER_TWO_V1: u8 = 2;\n";
-        let (ladder, runner) = token_ladder(Some(source));
-        let mut claim = request(EvidenceKind::TestReport);
-        claim.claim = MARKER_CLAIM.to_owned();
-        let decision = ladder.select_and_verify(&claim, bound()).expect("decided");
-        let super::LadderDecision::Decided { rung, record } = decision else {
-            panic!("the claim is decided");
-        };
-        assert_eq!(rung.kind(), RungKind::ClaimTokens);
-        assert_eq!(record.outcome(), gauntlet_domain::Outcome::Pass);
-        assert!(
-            runner.specs.borrow().is_empty(),
-            "the model was not dispatched"
-        );
-    }
-
-    #[test]
-    fn a_claim_the_token_rung_cannot_resolve_still_goes_to_the_model_judgment() {
-        let (ladder, runner) = token_ladder(Some("pub const MARKER_ONE_V1: u8 = 1;\n"));
-        // Not a qualified claim: no marker token named.
-        let mut plain = request(EvidenceKind::TestReport);
-        plain.claim = "the report shows the service is healthy".to_owned();
-        // Qualified claim but no Rust source in the workspace.
-        let (no_source, runner_two) = token_ladder(None);
-        let mut qualified = request(EvidenceKind::TestReport);
-        qualified.claim = MARKER_CLAIM.to_owned();
-        for (ladder, runner, claim) in [
-            (&ladder, &runner, &plain),
-            (&no_source, &runner_two, &qualified),
-        ] {
-            let decision = ladder
-                .select_and_verify(claim, bound())
-                .expect("the model decides");
-            let super::LadderDecision::Decided { rung, .. } = decision else {
-                panic!("decided by the next rung");
-            };
-            assert_eq!(rung.kind(), RungKind::ModelJudgment);
-            assert_eq!(runner.specs.borrow().len(), 1, "the model was dispatched");
-        }
+        .expect("well formed");
+        let (kind, _) = decided_by(&ladder, MARKER_CLAIM);
+        assert_eq!(kind, RungKind::ModelJudgment);
+        assert_eq!(runner.specs.borrow().len(), 1);
     }
 
     #[test]

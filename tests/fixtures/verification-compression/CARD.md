@@ -54,12 +54,28 @@ would be a separate pre-registered experiment, not tuned on this set); planted t
 agent-authored; the check is not yet wired into the ladder as a rung (unresolved claims would fall
 through to the judgment).
 
-## Wired as a ladder rung (scoped)
-`verify::claim_tokens::ClaimTokenVerifier` is `RungKind::ClaimTokens` at §14.2 position 5, composed
-in `composed_ladder`. It decides only claims that name a versioned marker token over a workspace
-with Rust sources under `src/`; every other claim is declined at dispatch
-(`RequirementUnsupported`) and falls through to the next rung, ultimately the model judgment.
-Tests: scoping (no token, no source -> declined), decided claims never dispatch the model, and
-undecided claims do. The rung sits behind rungs 1-4, so it never overrides an instrument that
-already decides a requirement kind: for `test_report` claims the declared check (20 false
-acceptances above) still decides first. Reordering that is a separate decision, not made here.
+## Wired as a ladder veto (scoped), end-to-end result
+`verify::claim_tokens::ClaimTokenVerifier` is `RungKind::ClaimTokens` at §14.2 position 0, ahead
+of rungs 1-4, composed in `composed_ladder`. It is a veto only: for a claim that names versioned
+marker tokens over a workspace with Rust sources under `src/`, it decides FAIL when a named marker
+is missing or not live in code. A pass, an unresolved claim, or any claim outside that kind is
+declined at dispatch (`RequirementUnsupported`) and the ladder proceeds unchanged: the declared
+check, then the model judgment. It cannot add an acceptance.
+
+Scope statement: this covers the single judgment "does the source declare the versioned marker
+constants the claim names". It does not generalize to other claim kinds, languages or instruments.
+
+End-to-end, the same 32 planted cases re-run through the composed ladder with the veto in place
+(`observations.json`; `instrument_label` is the decided record Gauntlet stored):
+
+| Truth | decided by | outcome | count |
+|---|---|---|---|
+| FAIL | claim-token veto | FAIL | 22 |
+| PASS | declared test-report rung | PASS | 10 |
+
+False acceptances 0 of 22 (was 20 with the declared check alone), false rejections 0 of 10, and
+all 10 truth-PASS cases are still decided by the existing rung. The Haiku shadow judgment on the
+same runs decided 9 of 32 (8 FAIL, 1 PASS, 0 wrong). Tests: the veto decides FAIL ahead of the
+declared check; a pass or decline falls through to it; out-of-scope claims are untouched; an
+undecided claim still reaches the model when no other rung decides it.
+Caveats: planted truth is agent-authored; the veto reads Rust sources under `src/` only.
