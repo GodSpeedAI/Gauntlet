@@ -555,9 +555,12 @@ impl GovernedVerification {
                 // shadows itself. The verdict is data; it cannot reach the
                 // record below. The model rung supports every requirement.
                 let shadow = match &self.shadow {
-                    Some(judge) if rung.kind().deterministic() => {
-                        Some(judge.judge(&dispatched, self.iteration_no, deadline))
-                    }
+                    Some(judge) if rung.kind().deterministic() => Some(judge.judge_at(
+                        &dispatched,
+                        self.iteration_no,
+                        Some(&self.workspace),
+                        deadline,
+                    )),
                     _ => None,
                 };
                 // An instrument-returned INCONCLUSIVE carries NO §14.3

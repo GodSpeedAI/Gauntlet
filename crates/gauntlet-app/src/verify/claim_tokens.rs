@@ -380,13 +380,14 @@ mod tests {
     }
 
     #[test]
-    fn the_check_decides_cases_the_recorded_judgment_left_undecided() {
+    fn the_check_decides_at_least_every_case_the_recorded_judgment_decided() {
         let rows = rows();
-        let undecided = rows.iter().filter(|r| !r.judge_decided).count();
+        let judged = rows.iter().filter(|r| r.judge_decided).count();
+        assert!(judged > 0, "the recorded judgment decided some cases");
         let decided_by_check = rows
             .iter()
             .filter(|r| check_claim_tokens(&r.claim, r.src.as_deref()) != TokenVerdict::Unresolved)
             .count();
-        assert!(decided_by_check >= rows.len() - undecided);
+        assert!(decided_by_check >= judged);
     }
 }
