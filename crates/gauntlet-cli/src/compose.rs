@@ -840,6 +840,12 @@ pub fn composed_ladder(
                 })?,
             ),
         ),
+        gauntlet_app::verify::ladder::LadderRung::new(
+            gauntlet_app::verify::ladder::RungKind::ClaimTokens,
+            Arc::new(gauntlet_app::verify::claim_tokens::ClaimTokenVerifier::new(
+                workspace_root.to_path_buf(),
+            )),
+        ),
     ])
     .map_err(|error| CompositionError::Store {
         detail: error.to_string(),

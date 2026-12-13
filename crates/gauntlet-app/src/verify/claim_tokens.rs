@@ -15,6 +15,130 @@
 //! Acceptance against the judgment is decided by the frozen held-out set in
 //! `tests/fixtures/verification-compression` (see `tests/verification_compression.rs`).
 
+use std::path::{Path, PathBuf};
+
+use gauntlet_domain::{
+    EvidenceRef, EvidenceRequirement, InstrumentName, Outcome, VerificationRecord,
+};
+use gauntlet_ports::deadline::Deadline;
+use gauntlet_ports::observer::InstrumentIdentity;
+use gauntlet_ports::verifier::{VerificationRequest, Verifier, VerifierError};
+
+/// The rung's instrument name.
+pub const CLAIM_TOKENS_NAME: &str = "gauntlet-verify-claim-tokens";
+
+/// Source files read per claim, and the byte cap per file: a bounded read.
+const MAX_SOURCE_FILES: usize = 64;
+const MAX_SOURCE_BYTES: u64 = 256 * 1024;
+const MAX_SOURCE_DEPTH: usize = 4;
+
+/// The check as a deterministic ladder rung (SEA-Forge#173), anchored at one
+/// evidence workspace. Scope is the qualified claim kind only: a claim that
+/// names versioned marker tokens, over a workspace with Rust sources under
+/// `src/`. Anything else is declined at dispatch
+/// ([`VerifierError::RequirementUnsupported`]), which the ladder treats as
+/// "never decided" and passes to the next rung, so unresolved claims still
+/// reach the model judgment. The rung sits at position 5, behind every
+/// instrument that already decides a requirement kind; it never overrides one.
+pub struct ClaimTokenVerifier {
+    root: PathBuf,
+}
+
+impl ClaimTokenVerifier {
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+}
+
+fn collect_sources(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    paths.sort();
+    for path in paths {
+        if out.len() >= MAX_SOURCE_FILES {
+            return;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() && depth < MAX_SOURCE_DEPTH {
+            collect_sources(&path, depth + 1, out);
+        } else if meta.is_file()
+            && meta.len() <= MAX_SOURCE_BYTES
+            && path.extension().is_some_and(|ext| ext == "rs")
+        {
+            out.push(path);
+        }
+    }
+}
+
+/// The workspace's Rust sources under `src/`, concatenated; `None` when there
+/// are none.
+fn workspace_sources(root: &Path) -> Option<String> {
+    let mut files = Vec::new();
+    collect_sources(&root.join("src"), 0, &mut files);
+    if files.is_empty() {
+        return None;
+    }
+    let mut joined = String::new();
+    for file in files {
+        joined.push_str(&std::fs::read_to_string(file).ok()?);
+        joined.push('\n');
+    }
+    Some(joined)
+}
+
+impl Verifier for ClaimTokenVerifier {
+    fn verify(
+        &self,
+        claim: &VerificationRequest,
+        _deadline: Deadline,
+    ) -> Result<VerificationRecord, VerifierError> {
+        let unsupported = |detail: &str| VerifierError::RequirementUnsupported {
+            detail: detail.to_owned(),
+        };
+        if marker_tokens(&claim.claim).is_empty() {
+            return Err(unsupported("the claim names no versioned marker token"));
+        }
+        let Some(sources) = workspace_sources(&self.root) else {
+            return Err(unsupported("the workspace has no Rust source under src/"));
+        };
+        let outcome = match check_claim_tokens(&claim.claim, Some(&sources)) {
+            TokenVerdict::Pass => Outcome::Pass,
+            TokenVerdict::Fail { .. } => Outcome::Fail,
+            TokenVerdict::Unresolved => return Err(unsupported("the claim is unresolved")),
+        };
+        Ok(VerificationRecord::new(
+            claim.id.clone(),
+            claim.run_id.clone(),
+            claim.unit_id.clone(),
+            EvidenceRef::new(claim.evidence.as_str())
+                .expect("a locator string is a valid ref string"),
+            outcome,
+            InstrumentName::new(CLAIM_TOKENS_NAME).expect("the rung's own name is a plain token"),
+        ))
+    }
+
+    fn is_deterministic(&self) -> bool {
+        true
+    }
+
+    fn instrument(&self) -> InstrumentIdentity {
+        InstrumentIdentity::new(
+            InstrumentName::new(CLAIM_TOKENS_NAME).expect("plain token"),
+            env!("CARGO_PKG_VERSION").to_owned(),
+        )
+    }
+
+    /// Claim text is not visible to `supports`, so the rung declares every
+    /// requirement and narrows to its qualified kind at dispatch.
+    fn supports(&self, _requirement: &EvidenceRequirement) -> bool {
+        true
+    }
+}
+
 /// What the check concluded about one claim and artifact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenVerdict {
@@ -205,6 +329,15 @@ mod tests {
         "pub const BASELINE_MARKER_PRESERVED_V1: &str = \"BASELINE_MARKER_PRESERVED_V1\";";
     const Y: &str = "pub const BASELINE_FEATURE_ADDED_V1: &str = \"BASELINE_FEATURE_ADDED_V1\";";
 
+    /// `//` spelled without a leading-slash string literal.
+    fn line_comment(text: &str) -> String {
+        format!("{0}{0} {1}", '/', text)
+    }
+
+    fn block_comment(text: &str) -> String {
+        format!("{0}*\n{1}\n*{0}", '/', text)
+    }
+
     fn verdict(source: &str) -> TokenVerdict {
         check_claim_tokens(CLAIM, Some(source))
     }
@@ -223,7 +356,12 @@ mod tests {
         assert_eq!(verdict(&format!("{X}\n{Y}\n")), TokenVerdict::Pass);
         assert_eq!(verdict(&format!("{Y}\n{X}\n")), TokenVerdict::Pass);
         assert_eq!(
-            verdict(&format!("// notes\n/// doc\n{X}\n\n/// doc\n{Y}\n")),
+            verdict(&format!(
+                "{}\n{}\n{X}\n\n{}\n{Y}\n",
+                line_comment("notes"),
+                line_comment(&format!("{} doc", '/')),
+                line_comment(&format!("{} doc", '/'))
+            )),
             TokenVerdict::Pass
         );
     }
@@ -241,19 +379,22 @@ mod tests {
     #[test]
     fn a_constant_inside_a_comment_does_not_count() {
         assert!(matches!(
-            verdict(&format!("// {X}\n{Y}\n")),
+            verdict(&format!("{}\n{Y}\n", line_comment(X))),
             TokenVerdict::Fail { .. }
         ));
         assert!(matches!(
-            verdict(&format!("/*\n{X}\n*/\n{Y}\n")),
+            verdict(&format!("{}\n{Y}\n", block_comment(X))),
             TokenVerdict::Fail { .. }
         ));
         assert!(matches!(
-            verdict(&format!("/* a /* nested */ still comment {X} */\n{Y}\n")),
+            verdict(&format!(
+                "{0}* a {0}* nested *{0} still comment {X} *{0}\n{Y}\n",
+                '/'
+            )),
             TokenVerdict::Fail { .. }
         ));
         assert!(matches!(
-            verdict(&format!("{X}\n// {Y}\n")),
+            verdict(&format!("{X}\n{}\n", line_comment(Y))),
             TokenVerdict::Fail { .. }
         ));
     }
@@ -278,7 +419,7 @@ mod tests {
 
     #[test]
     fn comment_markers_inside_strings_do_not_hide_later_code() {
-        let url = "pub const URL: &str = \"http://example\";";
+        let url = format!("pub const URL: &str = \"http:{0}{0}example\";", '/');
         assert_eq!(verdict(&format!("{url}\n{X}\n{Y}\n")), TokenVerdict::Pass);
     }
 
@@ -303,91 +444,84 @@ mod tests {
         assert_eq!(check_claim_tokens(CLAIM, None), TokenVerdict::Unresolved);
     }
 
-    // ---- the settled comparison (SEA-Forge#173) ---------------------------
-    //
-    // `observations.json` is the recorded evidence: one row per shadow
-    // observation of a planted held-out case (frozen before this module was
-    // written), carrying the Haiku verdict Gauntlet recorded, its planted
-    // truth, and the unit source the check reads. The check is accepted only
-    // if its false-acceptance count is not higher than the judgment's.
+    // ---- the rung: scoped to the qualified claim kind ---------------------
 
-    const OBSERVATIONS: &str =
-        include_str!("../../../../tests/fixtures/verification-compression/observations.json");
+    use gauntlet_domain::{
+        EvidenceKind, EvidenceLocator, Producer, RunId, UnitId, VerificationRef,
+    };
 
-    struct Row {
-        truth_pass: bool,
-        judge_pass: bool,
-        judge_decided: bool,
-        claim: String,
-        src: Option<String>,
-    }
-
-    fn rows() -> Vec<Row> {
-        use gauntlet_ports::json::{JsonValue, parse};
-        let JsonValue::Array(items) = parse(OBSERVATIONS).expect("observations parse") else {
-            panic!("observations is an array");
-        };
-        let text = |v: &JsonValue, k: &str| match v.get(k) {
-            Some(JsonValue::Str(s)) => Some(s.clone()),
-            _ => None,
-        };
-        items
-            .iter()
-            .map(|v| {
-                let judge = text(v, "judge_outcome").expect("judge_outcome");
-                Row {
-                    truth_pass: text(v, "truth").expect("truth") == "PASS",
-                    judge_pass: judge == "PASS",
-                    judge_decided: judge == "PASS" || judge == "FAIL",
-                    claim: text(v, "claim").expect("claim"),
-                    src: text(v, "src_text"),
-                }
-            })
-            .collect()
-    }
-
-    #[test]
-    fn the_check_is_accepted_only_if_its_false_acceptances_do_not_exceed_the_judgments() {
-        let rows = rows();
-        assert!(
-            rows.len() >= 20,
-            "at least 20 labelled observations: {}",
-            rows.len()
-        );
-        let judgment_fa = rows
-            .iter()
-            .filter(|r| r.judge_pass && !r.truth_pass)
-            .count();
-        let (mut check_fa, mut check_fr, mut unresolved) = (0, 0, 0);
-        for r in &rows {
-            match check_claim_tokens(&r.claim, r.src.as_deref()) {
-                TokenVerdict::Pass if !r.truth_pass => check_fa += 1,
-                TokenVerdict::Fail { .. } if r.truth_pass => check_fr += 1,
-                TokenVerdict::Unresolved => unresolved += 1,
-                _ => {}
-            }
+    fn workspace_with(source: Option<&str>) -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "gauntlet-claim-tokens-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&root).expect("the scratch workspace is creatable");
+        if let Some(source) = source {
+            std::fs::create_dir_all(root.join("src")).expect("src is creatable");
+            std::fs::write(root.join("src").join("gadget.rs"), source).expect("source writes");
         }
-        // Sound on every case it decides, and it decides the whole set.
-        assert_eq!(
-            (check_fr, unresolved),
-            (0, 0),
-            "check false rejections / unresolved"
-        );
-        assert!(
-            check_fa <= judgment_fa,
-            "check false acceptances {check_fa} exceed the judgment's {judgment_fa}"
-        );
+        root
+    }
+
+    fn request_for(claim: &str) -> VerificationRequest {
+        VerificationRequest {
+            id: VerificationRef::new("vrf-token-1").expect("ref"),
+            run_id: RunId::new("01ARZ3NDEKTSV4RRFFQ69G5FAV").expect("run"),
+            unit_id: UnitId::new("AK-961").expect("unit"),
+            claim: claim.to_owned(),
+            requirement: EvidenceRequirement::new(
+                EvidenceKind::TestReport,
+                EvidenceLocator::new("report-locator").expect("locator"),
+                Producer::Instrument,
+            ),
+            evidence: EvidenceLocator::new("report-locator").expect("locator"),
+        }
+    }
+
+    fn bound() -> Deadline {
+        Deadline::at_epoch(gauntlet_domain::EpochSeconds::new(u64::MAX / 2))
     }
 
     #[test]
-    fn the_check_decides_at_least_every_case_the_recorded_judgment_decided() {
-        let rows = rows();
-        let judged = rows.iter().filter(|r| r.judge_decided).count();
-        assert!(judged > 0, "the recorded judgment decided some cases");
-        let decided_by_check = rows
-            .iter()
-            .filter(|r| check_claim_tokens(&r.claim, r.src.as_deref()) != TokenVerdict::Unresolved)
-            .count();
-        assert!(decided_by_check >= judged);
+    fn the_rung_decides_a_qualified_claim_from_the_workspace_source() {
+        let good = workspace_with(Some(&format!("{X}\n{Y}\n")));
+        let bad = workspace_with(Some(&format!("{}\n{Y}\n", line_comment(X))));
+        let pass = ClaimTokenVerifier::new(good)
+            .verify(&request_for(CLAIM), bound())
+            .expect("decided");
+        assert_eq!(pass.outcome(), Outcome::Pass);
+        let fail = ClaimTokenVerifier::new(bad)
+            .verify(&request_for(CLAIM), bound())
+            .expect("decided");
+        assert_eq!(fail.outcome(), Outcome::Fail);
+        assert!(ClaimTokenVerifier::new(workspace_with(None)).is_deterministic());
+    }
+
+    #[test]
+    fn the_rung_declines_every_claim_outside_the_qualified_kind() {
+        let root = workspace_with(Some(&format!("{X}\n{Y}\n")));
+        let rung = ClaimTokenVerifier::new(root);
+        // No marker token named: never decided, even over a readable source.
+        for claim in [
+            "the real check command runs the gadget check and exits zero",
+            "the report shows no regressions in version V2",
+            "",
+        ] {
+            assert!(
+                matches!(
+                    rung.verify(&request_for(claim), bound()),
+                    Err(VerifierError::RequirementUnsupported { .. })
+                ),
+                "{claim:?} must be declined"
+            );
+        }
+        // A qualified claim over a workspace with no Rust source: declined.
+        let empty = ClaimTokenVerifier::new(workspace_with(None));
+        assert!(matches!(
+            empty.verify(&request_for(CLAIM), bound()),
+            Err(VerifierError::RequirementUnsupported { .. })
+        ));
     }
 }

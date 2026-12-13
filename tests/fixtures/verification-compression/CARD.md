@@ -53,3 +53,13 @@ Caveats: the judge is conservative rather than wrong (a prompt that tells it to 
 would be a separate pre-registered experiment, not tuned on this set); planted truth is
 agent-authored; the check is not yet wired into the ladder as a rung (unresolved claims would fall
 through to the judgment).
+
+## Wired as a ladder rung (scoped)
+`verify::claim_tokens::ClaimTokenVerifier` is `RungKind::ClaimTokens` at §14.2 position 5, composed
+in `composed_ladder`. It decides only claims that name a versioned marker token over a workspace
+with Rust sources under `src/`; every other claim is declined at dispatch
+(`RequirementUnsupported`) and falls through to the next rung, ultimately the model judgment.
+Tests: scoping (no token, no source -> declined), decided claims never dispatch the model, and
+undecided claims do. The rung sits behind rungs 1-4, so it never overrides an instrument that
+already decides a requirement kind: for `test_report` claims the declared check (20 false
+acceptances above) still decides first. Reordering that is a separate decision, not made here.

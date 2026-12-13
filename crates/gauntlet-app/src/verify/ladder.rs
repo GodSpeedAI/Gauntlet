@@ -104,6 +104,11 @@ pub enum RungKind {
     CommandExitCode,
     /// §14.2 position 4: focused test.
     TestReport,
+    /// §14.2 position 5: claim-token check (SEA-Forge#173) - decides only the
+    /// qualified claim kind "the source declares the versioned marker
+    /// constants the claim names"; any other claim is declined at dispatch
+    /// and falls through to the next rung (ultimately the model judgment).
+    ClaimTokens,
     /// §14.2 position 10: model judgment — the rung of last resort, always
     /// flagged non-deterministic on the records it mints.
     ModelJudgment,
@@ -118,6 +123,7 @@ impl RungKind {
             Self::SchemaCheck => 2,
             Self::CommandExitCode => 3,
             Self::TestReport => 4,
+            Self::ClaimTokens => 5,
             Self::ModelJudgment => 10,
         }
     }
@@ -136,6 +142,7 @@ impl core::fmt::Display for RungKind {
             Self::SchemaCheck => "schema-check",
             Self::CommandExitCode => "command-exit-code",
             Self::TestReport => "test-report",
+            Self::ClaimTokens => "claim-tokens",
             Self::ModelJudgment => "model-judgment",
         };
         f.write_str(name)
@@ -1714,11 +1721,91 @@ mod tests {
         }
     }
 
+    // ---- the claim-token rung inside the ladder (SEA-Forge#173) -----------
+
+    fn token_ladder(source: Option<&str>) -> (Ladder, Arc<ScriptedVerifierRunner>) {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "gauntlet-ladder-tokens-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(root.join("src")).expect("src is creatable");
+        if let Some(source) = source {
+            std::fs::write(root.join("src").join("gadget.rs"), source).expect("source writes");
+        }
+        #[allow(clippy::arc_with_non_send_sync)]
+        let runner = Arc::new(ScriptedVerifierRunner::new(RungScript::Pass));
+        let model = ModelRung::new(
+            runner.clone(),
+            Arc::new(SeededIds::new()),
+            None,
+            budget(),
+            governed_iteration(),
+        );
+        let ladder = Ladder::new(vec![
+            LadderRung::new(
+                RungKind::ClaimTokens,
+                Arc::new(crate::verify::claim_tokens::ClaimTokenVerifier::new(root)),
+            ),
+            model.rung(),
+        ])
+        .expect("the ladder is well formed");
+        (ladder, runner)
+    }
+
+    const MARKER_CLAIM: &str = "the source preserves MARKER_ONE_V1 and adds MARKER_TWO_V1";
+
+    #[test]
+    fn a_qualified_claim_is_decided_by_the_token_rung_and_never_reaches_the_model() {
+        let source = "pub const MARKER_ONE_V1: u8 = 1;\npub const MARKER_TWO_V1: u8 = 2;\n";
+        let (ladder, runner) = token_ladder(Some(source));
+        let mut claim = request(EvidenceKind::TestReport);
+        claim.claim = MARKER_CLAIM.to_owned();
+        let decision = ladder.select_and_verify(&claim, bound()).expect("decided");
+        let super::LadderDecision::Decided { rung, record } = decision else {
+            panic!("the claim is decided");
+        };
+        assert_eq!(rung.kind(), RungKind::ClaimTokens);
+        assert_eq!(record.outcome(), gauntlet_domain::Outcome::Pass);
+        assert!(
+            runner.specs.borrow().is_empty(),
+            "the model was not dispatched"
+        );
+    }
+
+    #[test]
+    fn a_claim_the_token_rung_cannot_resolve_still_goes_to_the_model_judgment() {
+        let (ladder, runner) = token_ladder(Some("pub const MARKER_ONE_V1: u8 = 1;\n"));
+        // Not a qualified claim: no marker token named.
+        let mut plain = request(EvidenceKind::TestReport);
+        plain.claim = "the report shows the service is healthy".to_owned();
+        // Qualified claim but no Rust source in the workspace.
+        let (no_source, runner_two) = token_ladder(None);
+        let mut qualified = request(EvidenceKind::TestReport);
+        qualified.claim = MARKER_CLAIM.to_owned();
+        for (ladder, runner, claim) in [
+            (&ladder, &runner, &plain),
+            (&no_source, &runner_two, &qualified),
+        ] {
+            let decision = ladder
+                .select_and_verify(claim, bound())
+                .expect("the model decides");
+            let super::LadderDecision::Decided { rung, .. } = decision else {
+                panic!("decided by the next rung");
+            };
+            assert_eq!(rung.kind(), RungKind::ModelJudgment);
+            assert_eq!(runner.specs.borrow().len(), 1, "the model was dispatched");
+        }
+    }
+
     #[test]
     fn the_shadow_judge_is_dispatched_into_the_unit_workspace_with_the_full_instructions() {
         let (judge, runner) = shadow_observed(RungScript::Pass, Arc::new(FixedClock));
         let claim = request(EvidenceKind::TestReport);
-        let unit_workspace = PathBuf::from("/state/workspaces/RUN1.AK-901.000003");
+        let unit_workspace = PathBuf::from("state")
+            .join("workspaces")
+            .join("RUN1.AK-901.000003");
         let _ = judge.judge_at(&claim, governed_iteration(), Some(&unit_workspace), bound());
         let specs = runner.specs.borrow();
         let spec = specs.last().expect("the judge was dispatched");
