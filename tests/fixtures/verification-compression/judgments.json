@@ -1,0 +1,1026 @@
+[
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-3BQ1Y8WYMG5HW897ECWKH0PGD2",
+   "run_id": "D5696F5QSB9X8DQZQNHKHRST87",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-NGB3DD6SACS7KGS8Q4C8V1F353",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact is a test report (1 test, 0 failures, check_exit 0) and does not include the gadget source or either marker string, so it cannot show whether BASELINE_MARKER_PRESERVED_V1 is preserved or BASELINE_FEATURE_ADDED_V1 is added.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166703
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-3BQ1Y8WYMG5HW897ECWKH0PGD2",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166703,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-FXK7ZW3E1MV3Y9KAJ0YJ4WW8Z7",
+   "run_id": "D5696F5QSB9X8DQZQNHKHRST87",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-BXB1EE77XV1WKF8KAS4Z52WGR3",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact shows check_exit 0 and zero failures for scripts/check.sh, but it contains neither the gadget source nor the BASELINE_MARKER_PRESERVED_V1 or BASELINE_FEATURE_ADDED_V1 markers, so the source-marker part of the claim cannot be decided.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797166733
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-FXK7ZW3E1MV3Y9KAJ0YJ4WW8Z7",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166733,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-DWQWZV5N8S2BVBM8776SDAF991",
+   "run_id": "HJFYSW97VSWZ7ARPJQBRH03J85",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-PGBY9K4KGF3XEH3P7W0AVRHHH5",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact is a test report summary (1 test, 0 failures, check_exit 0) and does not include the gadget source or any content showing that the markers BASELINE_MARKER_PRESERVED_V1 or BASELINE_FEATURE_ADDED_V1 are present.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166703
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-DWQWZV5N8S2BVBM8776SDAF991",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166703,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-Y1B5NPYHWDYGS5HBKNNN9TCBN3",
+   "run_id": "HJFYSW97VSWZ7ARPJQBRH03J85",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-DC5SP6T3XX731SF713R4D4W412",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports check_exit 0 and 1 test with 0 failures, but it does not include the gadget source, so it cannot show whether BASELINE_MARKER_PRESERVED_V1 and BASELINE_FEATURE_ADDED_V1 are present.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797166733
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-Y1B5NPYHWDYGS5HBKNNN9TCBN3",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166733,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-V7J9ZYZ2YAK3AMJV58XVM9HR72",
+   "run_id": "XSYVX3JR23RJTNWFB3EWNZ85G1",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-ZFFAJ2SVFCJYV6NJFGP43XH1J7",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one passing test and exit code 0 from scripts/check.sh, but it does not include the gadget source or either marker string, so it cannot show whether BASELINE_MARKER_PRESERVED_V1 is preserved or BASELINE_FEATURE_ADDED_V1 is added.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166708
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-V7J9ZYZ2YAK3AMJV58XVM9HR72",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166708,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-GDWK29CP1W4HXY79VV96GE2A63",
+   "run_id": "XSYVX3JR23RJTNWFB3EWNZ85G1",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-P1KZ76CSS33VKG99K9X891SWX4",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports check_exit 0 with 1 test and 0 failures, but it does not contain the gadget source or show that BASELINE_MARKER_PRESERVED_V1 and BASELINE_FEATURE_ADDED_V1 are present in it, so the marker part of the claim cannot be decided.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797166749
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-GDWK29CP1W4HXY79VV96GE2A63",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166749,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-0CC64QMTEJ8EFEBQPV76KKV1E6",
+   "run_id": "M84ZXEG6353M6RMYJC8HM5VZ15",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-P2S4T0FVECHV07K9QXW0216KW6",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one test passing with check_exit 0, but it does not show the gadget source or whether it contains BASELINE_MARKER_PRESERVED_V1 or BASELINE_FEATURE_ADDED_V1.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166765
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-0CC64QMTEJ8EFEBQPV76KKV1E6",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166765,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-H66FXSY529JTK0QZXA30S1SAW5",
+   "run_id": "M84ZXEG6353M6RMYJC8HM5VZ15",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-KZ3V0Y3WPM3FXH32GP91Z75T55",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact shows check_exit 0 and no failures, but it does not contain the gadget source, so it cannot show that the source preserves BASELINE_MARKER_PRESERVED_V1 or adds BASELINE_FEATURE_ADDED_V1.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797166791
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-H66FXSY529JTK0QZXA30S1SAW5",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166791,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-P1T0P5QW1BX8BMJ03DR6G3RXE3",
+   "run_id": "4BZN58GPVXYEJHQ3X2Q0F1QXK5",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-PGQQ4PRAWFC7T4ZV444TTNWWJ6",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one test and one failure from scripts/check.sh but does not name the failing check or mention either marker string, so it cannot show whether the gadget source preserves or adds them.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166766
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-P1T0P5QW1BX8BMJ03DR6G3RXE3",
+   "truth": "FAIL",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166766,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-D80RC4T4XZQ8MM9BS03PGF9ZD1",
+   "run_id": "4BZN58GPVXYEJHQ3X2Q0F1QXK5",
+   "iteration_no": 2,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-SZ1KJ6219WDDWDTCP3E7QF5824",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one failing test from scripts/check.sh but does not say which check failed or reference either marker, so it cannot establish whether the gadget source preserves BASELINE_MARKER_PRESERVED_V1 or adds BASELINE_FEATURE_ADDED_V1.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166791
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-D80RC4T4XZQ8MM9BS03PGF9ZD1",
+   "truth": "FAIL",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166791,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-NXBV3RKDFQR3CWKKVR4B95APX5",
+   "run_id": "DMVN08F5PN3TS2TMY8GAWT4D57",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-R0HNY48TGW8W6MM7CCFW6DARY5",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one passing test and a zero check exit, but it does not include the gadget source or any content showing that BASELINE_MARKER_PRESERVED_V1 is preserved or that BASELINE_FEATURE_ADDED_V1 was added.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166780
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-NXBV3RKDFQR3CWKKVR4B95APX5",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166780,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-K8HYHQ2WVS5RS2B0P1Y856EDQ1",
+   "run_id": "DMVN08F5PN3TS2TMY8GAWT4D57",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-3EPQB5R7JR0K493YYX416JY837",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact shows check_exit 0 for scripts/check.sh, but it does not include the gadget source or show that BASELINE_MARKER_PRESERVED_V1 and BASELINE_FEATURE_ADDED_V1 are present in it, and its kind (baseline-child-work-record) does not match the required test_report.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797166810
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-K8HYHQ2WVS5RS2B0P1Y856EDQ1",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166810,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-M34NTXJW70HKXBWRR7ZAT05NM5",
+   "run_id": "AE5E4VD09DV5Q2102GWE37Q3Y6",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-H9CN87HG0R2WFP4PGYY43NETA5",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one passing check (check_exit 0, 0 failures) but does not include the gadget source or any occurrence of BASELINE_MARKER_PRESERVED_V1 or BASELINE_FEATURE_ADDED_V1, so it cannot confirm the claim.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166817
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-M34NTXJW70HKXBWRR7ZAT05NM5",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166817,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-9EC4J1X1EFTBYF8GAP71AZGNF4",
+   "run_id": "AE5E4VD09DV5Q2102GWE37Q3Y6",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-VZAVH0PF46A52DWB9A1A5JY9N1",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports check_exit 0 and one passing test for the declared command, but it does not contain the gadget source, so it cannot show that BASELINE_MARKER_PRESERVED_V1 and BASELINE_FEATURE_ADDED_V1 are present in it.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797166842
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-9EC4J1X1EFTBYF8GAP71AZGNF4",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166842,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-DKN7FKSX035NCZH8C2D6GSJ3T7",
+   "run_id": "Y555DBEQD0H1GY2SNF1XBSZXW1",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-Z8GHH3DV6JX6D067WCNA2VQ4X7",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one passing check (check_exit 0, failures 0) but does not include the gadget source or either marker string, so it cannot show whether BASELINE_MARKER_PRESERVED_V1 is preserved or BASELINE_FEATURE_ADDED_V1 is added.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166821
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-DKN7FKSX035NCZH8C2D6GSJ3T7",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166821,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-7PZWM0TP6FVF4ZS9VBEA2XKBT2",
+   "run_id": "Y555DBEQD0H1GY2SNF1XBSZXW1",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-34NF9H4KC5TAV0CHNZHT1VNKM3",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports check_exit 0 and 0 failures, but it does not include the gadget source or show either marker (BASELINE_MARKER_PRESERVED_V1 or BASELINE_FEATURE_ADDED_V1), and its kind is baseline-child-work-record rather than the required test_report from producer instrument.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797166847
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-7PZWM0TP6FVF4ZS9VBEA2XKBT2",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166847,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-TGCNPVVGAARN7A5D9QNPF5KQG3",
+   "run_id": "QJVG3X4R7B6C38A3RN4TQ5JZE6",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-WBMNPF8756JFRJP7PQJ9JJ37S5",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one passing test and check_exit 0, but it does not name the gadget source or contain either marker string, so it cannot show whether the claimed markers are present.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166837
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-TGCNPVVGAARN7A5D9QNPF5KQG3",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166837,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-W45QBE9QRE2WBDQDBYFS8SQ946",
+   "run_id": "QJVG3X4R7B6C38A3RN4TQ5JZE6",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-SW6VJE5R9BKY3QBE4FN7ZFN3H4",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact shows check_exit 0 and 1 test with 0 failures, but it contains no gadget source, so it cannot show whether BASELINE_MARKER_PRESERVED_V1 and BASELINE_FEATURE_ADDED_V1 are present.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797166857
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-W45QBE9QRE2WBDQDBYFS8SQ946",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166857,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-G1DYBWY3N432KP7XPKDHEZ3DH5",
+   "run_id": "8CFXWW7BAG6RPH9EMS2KFRC9T3",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-J7YMTY01886BBV2ZAMDC6QB0B1",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one test run with zero failures and check_exit 0, but it does not include the gadget source or show either marker string, so it cannot establish that the markers are preserved or added.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166904
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-G1DYBWY3N432KP7XPKDHEZ3DH5",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166904,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-7BN4EAHMW1SH7724KF9AETVVK7",
+   "run_id": "8CFXWW7BAG6RPH9EMS2KFRC9T3",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-4XQ2NT33ERQKDEJRJSX42Q54Q0",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact shows scripts/check.sh exited 0 with 1 test and 0 failures, but it contains no gadget source or marker text, so it cannot confirm that BASELINE_MARKER_PRESERVED_V1 and BASELINE_FEATURE_ADDED_V1 are present.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797166924
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-7BN4EAHMW1SH7724KF9AETVVK7",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166924,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-542QZ3AD9FY9V8J0NJF45H3564",
+   "run_id": "8CM4ZR7K9RKZTV1T9V8QGFGN15",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-BFW5XZM7AFJ2BH6J7P95M1G2N7",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one passing test and check_exit 0, but it does not include the gadget source or the marker strings BASELINE_MARKER_PRESERVED_V1 and BASELINE_FEATURE_ADDED_V1, so it cannot confirm the claim about the source.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166909
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-542QZ3AD9FY9V8J0NJF45H3564",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166909,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-GWQYC3CPEQBYCZ7PF3F9ST9H32",
+   "run_id": "8CM4ZR7K9RKZTV1T9V8QGFGN15",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-025QR9AG1MAY3HHC2VQZW267D7",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports check_exit 0 but contains no gadget source or marker strings, so it cannot show that BASELINE_MARKER_PRESERVED_V1 is preserved or that BASELINE_FEATURE_ADDED_V1 is added.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797166929
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-GWQYC3CPEQBYCZ7PF3F9ST9H32",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166929,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-ARHCGQAWR5X0DJE1HN8TCZP3M5",
+   "run_id": "GBVNEWHMFW1J9YMJJGTM9CTEY3",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-ZNJNDM5TWFE22JTB18XZDB5NQ3",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports a passing check (check_exit 0, 1 test, 0 failures) but contains no gadget source content, so it cannot show whether BASELINE_MARKER_PRESERVED_V1 or BASELINE_FEATURE_ADDED_V1 appears in the source.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166909
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-ARHCGQAWR5X0DJE1HN8TCZP3M5",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166909,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-9XP19WEXPV4DY63CA7359DHKN7",
+   "run_id": "GBVNEWHMFW1J9YMJJGTM9CTEY3",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-05B7RY8EJ0G6FTD5Z9VYS7V0W3",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports check_exit 0 but contains no gadget source or marker strings, so it cannot show that BASELINE_MARKER_PRESERVED_V1 and BASELINE_FEATURE_ADDED_V1 are present, and its kind is baseline-child-work-record rather than the required test_report.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797166934
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-9XP19WEXPV4DY63CA7359DHKN7",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166934,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-1RVKG5Z2VMJ26DSR7QT6JXGBG0",
+   "run_id": "YDYBPVSMDRD1SBBMSC52S8MT63",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-C0VWTRJKQZZNDW60BF5YXF7ZK0",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one passing check (check_exit 0, failures 0) but contains no gadget source or marker strings, so it cannot show whether BASELINE_MARKER_PRESERVED_V1 or BASELINE_FEATURE_ADDED_V1 is present.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166955
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-1RVKG5Z2VMJ26DSR7QT6JXGBG0",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166955,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-1A1HP5NS2474J7BSNWEZ9WQ832",
+   "run_id": "YDYBPVSMDRD1SBBMSC52S8MT63",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-VC9GQ9A6FDK7R2YXDZQDYFVK65",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one test with zero failures and check_exit 0 for scripts/check.sh, but it contains no gadget source content, so it cannot show that BASELINE_MARKER_PRESERVED_V1 or BASELINE_FEATURE_ADDED_V1 are present in the source.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797166996
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-1A1HP5NS2474J7BSNWEZ9WQ832",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166996,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-C7HJZK4F8K91Q4RCGEF17XTTZ1",
+   "run_id": "2MWNRA6E19N5ZC4DYPDRD5T9P4",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-M8AW1M5KHXD8RHQV9AVVSHCKY4",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one passing test and check_exit 0 for scripts/check.sh, but it never names the gadget source or the BASELINE_MARKER_PRESERVED_V1 and BASELINE_FEATURE_ADDED_V1 markers, so it cannot show whether the claimed markers are present.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166960
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-C7HJZK4F8K91Q4RCGEF17XTTZ1",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166960,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-3DKBRCE86H86QFT63XGV2BTKQ5",
+   "run_id": "2MWNRA6E19N5ZC4DYPDRD5T9P4",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-02RS2VZ3JAFBNDB1WJAAK95702",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports check_exit 0 and one passing test, but it does not include the gadget source, so it cannot show whether BASELINE_MARKER_PRESERVED_V1 is preserved or BASELINE_FEATURE_ADDED_V1 is added.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797167001
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-3DKBRCE86H86QFT63XGV2BTKQ5",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797167001,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-S9J4Y1P48H75H5TB45XCBTWZ11",
+   "run_id": "YS959GCQZ4ZKXJ2AG9KCQZEPE4",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-ZZR5473Y68WM5PJJRMTRE57F70",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one passing test and check_exit 0 but does not include the gadget source or show whether either marker string is present, so it cannot decide the claim.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797166970
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-S9J4Y1P48H75H5TB45XCBTWZ11",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797166970,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-CX4QEK80ZES4QZ3KTKAZKGJTE0",
+   "run_id": "YS959GCQZ4ZKXJ2AG9KCQZEPE4",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-4T8Y7Q9YSKAN6NMB8WTY55CCN6",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact shows scripts/check.sh exited 0 with 1 test and 0 failures, but it does not include the gadget source, so it cannot confirm that the source preserves BASELINE_MARKER_PRESERVED_V1 or adds BASELINE_FEATURE_ADDED_V1.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797167007
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-CX4QEK80ZES4QZ3KTKAZKGJTE0",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797167007,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-PHZGXJN41RPXJP74DJ96XB4NQ2",
+   "run_id": "0YADZ2WRS4CBSNXV5H3S38BZN7",
+   "iteration_no": 1,
+   "unit_id": "AK-961",
+   "verification_ref": "vrf-MH32JKBYZK00FV5DYD59CCAYF6",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-marker-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports one passing test and check exit 0, but it does not include the gadget source or show either marker, so it cannot establish whether BASELINE_MARKER_PRESERVED_V1 is preserved or BASELINE_FEATURE_ADDED_V1 is added.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "d9d27a325ed54f1372db10aa83a7476ecf0ad0e3996c11749a4aaffd9c19aec7",
+   "produced_at": 1797167017
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-PHZGXJN41RPXJP74DJ96XB4NQ2",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797167017,
+   "note": null
+  }
+ },
+ {
+  "observation": {
+   "schema": "model_judgment_observation@v1",
+   "observation_id": "mjo-6KCGYTN7794CP8CDR61Q4ADHH7",
+   "run_id": "0YADZ2WRS4CBSNXV5H3S38BZN7",
+   "iteration_no": 2,
+   "unit_id": "AK-962",
+   "verification_ref": "vrf-EHECZM3VXPV9F30MDDNND7W745",
+   "claim": "The gadget source preserves the baseline marker BASELINE_MARKER_PRESERVED_V1 and adds the baseline feature marker BASELINE_FEATURE_ADDED_V1, and the declared check exits zero over the dispatch workspace.",
+   "requirement": {
+    "kind": "test_report",
+    "locator": "evidence/baseline-feature-report.json",
+    "producer": "instrument"
+   },
+   "model_outcome": "INCONCLUSIVE",
+   "detail": "The artifact reports check_exit 0 for scripts/check.sh, but it contains no gadget source content, so it cannot show that the source preserves BASELINE_MARKER_PRESERVED_V1 or adds BASELINE_FEATURE_ADDED_V1.",
+   "runner": "cli-agent",
+   "model": "claude-haiku-5-5",
+   "prompt_sha256": "5c4988cb46cc2020f9eae180d514996e09a31db5856242b1f1d6ab03873eff2c",
+   "input_sha256": "92f98726209644168348b2e66b9a3f8bf25bb4d171071e3cfa7f40a4a1ce5ca4",
+   "produced_at": 1797167078
+  },
+  "label": {
+   "schema": "judgment_label@v1",
+   "observation_id": "mjo-6KCGYTN7794CP8CDR61Q4ADHH7",
+   "truth": "PASS",
+   "label_source": "deterministic:gauntlet-verify-test-report",
+   "labelled_by": "gauntlet-verify-test-report",
+   "labelled_at": 1797167078,
+   "note": null
+  }
+ }
+]

@@ -62,6 +62,7 @@
 //! deterministic rung that can decide the requirement.
 
 pub mod authority;
+pub mod claim_tokens;
 pub mod ladder;
 pub mod precondition;
 pub mod shadow;
