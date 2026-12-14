@@ -370,13 +370,15 @@ pub fn verify(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let ladder = match compose::composed_ladder(&surface.workspace_root) {
-        Ok(ladder) => ladder,
-        Err(error) => {
-            eprintln!("gauntlet verify: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
+    let ladder =
+        match compose::composed_ladder(&surface.workspace_root, context.effective.claim_token_veto)
+        {
+            Ok(ladder) => ladder,
+            Err(error) => {
+                eprintln!("gauntlet verify: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
     let authority = gauntlet_app::verify::authority::VerificationAuthority::new(
         surface.state.clone(),
         evidence,

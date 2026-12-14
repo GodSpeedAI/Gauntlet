@@ -56,7 +56,8 @@ through to the judgment).
 
 ## Wired as a ladder veto (scoped), end-to-end result
 `verify::claim_tokens::ClaimTokenVerifier` is `RungKind::ClaimTokens` at §14.2 position 0, ahead
-of rungs 1-4 but is NOT a rung: `Ladder::with_veto`, composed in `composed_ladder`. It is consulted
+of rungs 1-4 but is NOT a rung: `Ladder::with_veto`, composed in `composed_ladder` only when `verification.claim_token_veto: true` (off by default;
+the 32-case run enables it). It is consulted
 before the rungs and only a FAIL it returns is honoured; a decline or error is ignored, so it never
 changes what an undecidable claim yields. For a positive declaration claim (declares/carries/
 preserves/adds, no negation or relation words) that names versioned marker tokens, with the declared
@@ -78,8 +79,9 @@ End-to-end, the same 32 planted cases re-run through the composed ladder with th
 
 False acceptances 0 of 22 (was 20 with the declared check alone), false rejections 0 of 10, and
 all 10 truth-PASS cases are still decided by the existing rung. The Haiku shadow judgment on the
-same runs decided 7 of 32 (5 FAIL, 2 PASS, 0 wrong; 10 ERROR from shadow time-outs under
-parallel load, 15 INCONCLUSIVE). Tests: the veto decides FAIL ahead of the
+same runs decided 7 of 32 (6 FAIL, correct; 1 FAIL on a truth-PASS case, wrong, recorded only and
+never settled; 1 ERROR from the shadow window, 24 INCONCLUSIVE). The shadow never decides, so that
+wrong FAIL changed nothing; it is reported, not hidden. Tests: the veto decides FAIL ahead of the
 declared check; a pass or decline falls through to it; out-of-scope claims are untouched; an
 undecided claim still reaches the model when no other rung decides it.
 Caveats: planted truth is agent-authored; the veto reads Rust sources under `src/` only.

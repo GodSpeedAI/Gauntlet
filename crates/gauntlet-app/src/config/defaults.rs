@@ -132,6 +132,9 @@ pub const PREFER_DETERMINISTIC: bool = true;
 /// `verification.model_shadow`: off. Shadow judging costs one model
 /// invocation per judged claim, so it is opt-in.
 pub const MODEL_SHADOW: bool = false;
+/// `verification.claim_token_veto`: off. The veto changes verdicts (it can
+/// only turn a qualified marker claim into FAIL), so it is opt-in.
+pub const CLAIM_TOKEN_VETO: bool = false;
 /// `verification.model_shadow_poll_interval_secs`: the shadow judge waits
 /// this long between polls of the verifier runner.
 pub const MODEL_SHADOW_POLL_INTERVAL_SECS: u64 = SHADOW_PACE_FIGURE;
