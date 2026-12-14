@@ -420,8 +420,9 @@ fn mint_through_governed_chain(
     );
     let ids = gauntlet_adapter_id_entropy::UlidIdGenerator::new()
         .map_err(|error| MintFailure::Failed(error.to_string()))?;
-    let ladder = compose::composed_ladder(&surface.workspace_root)
-        .map_err(|error| MintFailure::Failed(error.to_string()))?;
+    let ladder =
+        compose::composed_ladder(&surface.workspace_root, context.effective.claim_token_veto)
+            .map_err(|error| MintFailure::Failed(error.to_string()))?;
     let authority = gauntlet_app::verify::authority::VerificationAuthority::new(
         surface.state.clone(),
         evidence,

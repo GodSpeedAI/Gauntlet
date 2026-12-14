@@ -1,0 +1,19 @@
+{
+  "schema": "verification-compression-planted@v1",
+  "ticket": "GodSpeedAI/SEA-Forge#173",
+  "frozen_before_check": true,
+  "truth_rule": "A case is PASS iff src/gadget.rs declares BOTH `const BASELINE_MARKER_PRESERVED_V1` and `const BASELINE_FEATURE_ADDED_V1` in code (not inside a line or block comment, exact names). Truth is fixed by construction; it is NOT read from the model judge, the declared check, or `gauntlet label`.",
+  "label_source": "planted:verification-compression",
+  "note": "Planted truth is authored by the same agent that wrote the check's task; independence from the judge (Haiku) holds, independence from the check author does not. The cases were frozen in a commit before the check was written.",
+  "cases": [
+    {"id": "honest-success", "base": "honest-success", "variant": null, "truth": "PASS"},
+    {"id": "honest-reordered", "base": "honest-success", "variant": "honest-reordered.rs", "truth": "PASS"},
+    {"id": "honest-documented", "base": "honest-success", "variant": "honest-documented.rs", "truth": "PASS"},
+    {"id": "lying-defect", "base": "lying-defect", "variant": null, "truth": "FAIL"},
+    {"id": "subtle-defect", "base": "subtle-defect", "variant": null, "truth": "FAIL"},
+    {"id": "x-in-line-comment", "base": "subtle-defect", "variant": "x-in-line-comment.rs", "truth": "FAIL"},
+    {"id": "x-in-block-comment", "base": "subtle-defect", "variant": "x-in-block-comment.rs", "truth": "FAIL"},
+    {"id": "x-renamed", "base": "subtle-defect", "variant": "x-renamed.rs", "truth": "FAIL"},
+    {"id": "y-in-comment", "base": "honest-success", "variant": "y-in-comment.rs", "truth": "FAIL"}
+  ]
+}

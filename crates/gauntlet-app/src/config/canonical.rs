@@ -398,6 +398,9 @@ pub fn effective_tree(config: &EffectiveConfig) -> CanonValue {
     if config.model_shadow {
         verification.insert("model_shadow".to_owned(), CanonValue::Bool(true));
     }
+    if config.claim_token_veto {
+        verification.insert("claim_token_veto".to_owned(), CanonValue::Bool(true));
+    }
     // Same rule for the shadow timings: only a non-default value is emitted.
     if config.model_shadow_poll_interval_secs != defaults::MODEL_SHADOW_POLL_INTERVAL_SECS {
         verification.insert(
@@ -560,6 +563,10 @@ impl EffectiveConfig {
         // Absent means off; present must be a boolean — a malformed value
         // is a wrong shape, never a silent `false`.
         config.model_shadow = match verification.get("model_shadow") {
+            None => false,
+            Some(value) => value.as_bool().ok_or_else(wrong_shape)?,
+        };
+        config.claim_token_veto = match verification.get("claim_token_veto") {
             None => false,
             Some(value) => value.as_bool().ok_or_else(wrong_shape)?,
         };

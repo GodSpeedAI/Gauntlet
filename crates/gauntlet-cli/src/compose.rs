@@ -808,6 +808,7 @@ pub fn critic_deny_set(context: &RuntimeContext) -> Result<ContextDenySet, Compo
 /// and `gauntlet verify`.
 pub fn composed_ladder(
     workspace_root: &std::path::Path,
+    claim_token_veto: bool,
 ) -> Result<gauntlet_app::verify::ladder::Ladder, CompositionError> {
     let ladder = gauntlet_app::verify::ladder::Ladder::new(vec![
         gauntlet_app::verify::ladder::LadderRung::new(
@@ -841,6 +842,20 @@ pub fn composed_ladder(
             ),
         ),
     ])
+    .and_then(|ladder| {
+        // The claim-token veto (SEA-Forge#173, `verification.claim_token_veto`,
+        // off by default): consulted ahead of the rungs, honoured only when it
+        // decides FAIL for a qualified marker claim.
+        if !claim_token_veto {
+            return Ok(ladder);
+        }
+        ladder.with_veto(gauntlet_app::verify::ladder::LadderRung::new(
+            gauntlet_app::verify::ladder::RungKind::ClaimTokens,
+            Arc::new(gauntlet_app::verify::claim_tokens::ClaimTokenVerifier::new(
+                workspace_root.to_path_buf(),
+            )),
+        ))
+    })
     .map_err(|error| CompositionError::Store {
         detail: error.to_string(),
     })?;
@@ -1133,8 +1148,12 @@ pub fn compose_run(
     // workspace, so the instruments examine the workspace the dispatch
     // actually ran in. (`gauntlet verify` re-anchors the same set at the
     // canonical root — see `composed_ladder`.)
-    let ladder_for: gauntlet_app::control::controller::LadderFactory =
-        Arc::new(|root: &std::path::Path| composed_ladder(root).map_err(|error| error.to_string()));
+    let ladder_for: gauntlet_app::control::controller::LadderFactory = {
+        let veto = context.effective.claim_token_veto;
+        Arc::new(move |root: &std::path::Path| {
+            composed_ladder(root, veto).map_err(|error| error.to_string())
+        })
+    };
 
     // Shadow model judgment (issue #46): opt-in via
     // `verification.model_shadow`, off by default. When on, the verifier

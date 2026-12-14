@@ -85,6 +85,10 @@ pub enum ConfigKey {
     /// rung in SHADOW over each claim a deterministic rung decided, and record
     /// its verdict as a `model_judgment_observation@v1`. Never decides.
     VerificationModelShadow,
+    /// `verification.claim_token_veto` (opt-in, default off): consult the
+    /// claim-token veto ahead of the ladder; it can only turn a qualified
+    /// marker claim into FAIL (SEA-Forge#173).
+    VerificationClaimTokenVeto,
     /// `verification.model_shadow_poll_interval_secs`: seconds the shadow
     /// judge waits between polls.
     VerificationModelShadowPollIntervalSecs,
@@ -160,6 +164,7 @@ impl ConfigKey {
             Self::ReviewMaxCritics => "review.max_critics".to_owned(),
             Self::VerificationPreferDeterministic => "verification.prefer_deterministic".to_owned(),
             Self::VerificationModelShadow => "verification.model_shadow".to_owned(),
+            Self::VerificationClaimTokenVeto => "verification.claim_token_veto".to_owned(),
             Self::VerificationModelShadowPollIntervalSecs => {
                 "verification.model_shadow_poll_interval_secs".to_owned()
             }
@@ -214,6 +219,7 @@ impl ConfigKey {
             Self::ReviewMaxCritics => Some("GAUNTLET_MAX_CRITICS"),
             Self::VerificationPreferDeterministic
             | Self::VerificationModelShadow
+            | Self::VerificationClaimTokenVeto
             | Self::VerificationModelShadowPollIntervalSecs
             | Self::VerificationModelShadowWindowSecs => None,
             Self::SandboxBackend => Some("GAUNTLET_SANDBOX_BACKEND"),
@@ -291,6 +297,7 @@ impl ConfigKey {
             | Self::ControlMaxAttemptsPerUnit => ValueKind::WholeNumber,
             Self::VerificationPreferDeterministic
             | Self::VerificationModelShadow
+            | Self::VerificationClaimTokenVeto
             | Self::WorkspaceUseWorktrees => ValueKind::Toggle,
             Self::ObservationFacets | Self::OperatorSurfaces | Self::McpRequired => {
                 ValueKind::TextList
@@ -442,6 +449,7 @@ const ALL_STATIC_KEYS: &[ConfigKey] = &[
     ConfigKey::ReviewMaxCritics,
     ConfigKey::VerificationPreferDeterministic,
     ConfigKey::VerificationModelShadow,
+    ConfigKey::VerificationClaimTokenVeto,
     ConfigKey::VerificationModelShadowPollIntervalSecs,
     ConfigKey::VerificationModelShadowWindowSecs,
     ConfigKey::SandboxBackend,
@@ -571,6 +579,7 @@ pub struct EffectiveConfig {
     pub review_max_critics: u32,
     pub prefer_deterministic: bool,
     pub model_shadow: bool,
+    pub claim_token_veto: bool,
     pub model_shadow_poll_interval_secs: u64,
     pub model_shadow_window_secs: u64,
     pub sandbox_backend: String,
@@ -634,6 +643,7 @@ impl EffectiveConfig {
             review_max_critics: defaults::MAX_CRITICS,
             prefer_deterministic: defaults::PREFER_DETERMINISTIC,
             model_shadow: defaults::MODEL_SHADOW,
+            claim_token_veto: defaults::CLAIM_TOKEN_VETO,
             model_shadow_poll_interval_secs: defaults::MODEL_SHADOW_POLL_INTERVAL_SECS,
             model_shadow_window_secs: defaults::MODEL_SHADOW_WINDOW_SECS,
             sandbox_backend: defaults::SANDBOX_BACKEND.to_owned(),
@@ -794,6 +804,7 @@ fn apply_front_matter(
                         ConfigKey::VerificationPreferDeterministic,
                     ),
                     ("model_shadow", ConfigKey::VerificationModelShadow),
+                    ("claim_token_veto", ConfigKey::VerificationClaimTokenVeto),
                     (
                         "model_shadow_poll_interval_secs",
                         ConfigKey::VerificationModelShadowPollIntervalSecs,
@@ -1215,6 +1226,7 @@ impl EffectiveConfig {
         match key {
             ConfigKey::VerificationPreferDeterministic => self.prefer_deterministic = value,
             ConfigKey::VerificationModelShadow => self.model_shadow = value,
+            ConfigKey::VerificationClaimTokenVeto => self.claim_token_veto = value,
             ConfigKey::WorkspaceUseWorktrees => self.workspace_use_worktrees = value,
             _ => {}
         }
@@ -1892,6 +1904,20 @@ mod tests {
         assert_eq!(
             ConfigKey::from_path("verification.model_shadow"),
             Some(ConfigKey::VerificationModelShadow)
+        );
+    }
+
+    #[test]
+    fn claim_token_veto_is_off_by_default_and_turns_on_from_gauntlet_md() {
+        let env = env_layer(&[]);
+        let off = resolve(&input(None, &env, FlagOverrides::new())).expect("resolves");
+        assert!(!off.effective.claim_token_veto);
+        let doc = "---\nverification:\n  claim_token_veto: true\n---\n";
+        let on = resolve(&input(Some(doc), &env, FlagOverrides::new())).expect("resolves");
+        assert!(on.effective.claim_token_veto);
+        assert_eq!(
+            ConfigKey::from_path("verification.claim_token_veto"),
+            Some(ConfigKey::VerificationClaimTokenVeto)
         );
     }
 

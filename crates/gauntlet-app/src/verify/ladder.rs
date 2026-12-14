@@ -104,6 +104,13 @@ pub enum RungKind {
     CommandExitCode,
     /// §14.2 position 4: focused test.
     TestReport,
+    /// §14.2 position 0: claim-token VETO (SEA-Forge#173), ahead of rungs 1-4.
+    /// For the qualified claim kind "the source declares the versioned marker
+    /// constants the claim names" it can only decide FAIL (a named marker is
+    /// missing or not live). A pass, or any claim outside that kind, is
+    /// declined at dispatch and the ladder proceeds unchanged. It never adds
+    /// an acceptance.
+    ClaimTokens,
     /// §14.2 position 10: model judgment — the rung of last resort, always
     /// flagged non-deterministic on the records it mints.
     ModelJudgment,
@@ -118,6 +125,7 @@ impl RungKind {
             Self::SchemaCheck => 2,
             Self::CommandExitCode => 3,
             Self::TestReport => 4,
+            Self::ClaimTokens => 0,
             Self::ModelJudgment => 10,
         }
     }
@@ -136,6 +144,7 @@ impl core::fmt::Display for RungKind {
             Self::SchemaCheck => "schema-check",
             Self::CommandExitCode => "command-exit-code",
             Self::TestReport => "test-report",
+            Self::ClaimTokens => "claim-tokens",
             Self::ModelJudgment => "model-judgment",
         };
         f.write_str(name)
@@ -302,6 +311,9 @@ impl std::error::Error for LadderError {}
 #[derive(Clone)]
 pub struct Ladder {
     rungs: Vec<LadderRung>,
+    /// The optional claim-token veto (SEA-Forge#173): consulted before the
+    /// rungs, honoured only when it decides FAIL, ignored otherwise.
+    veto: Option<LadderRung>,
 }
 
 impl Ladder {
@@ -336,7 +348,28 @@ impl Ladder {
                 });
             }
         }
-        Ok(Self { rungs: ordered })
+        Ok(Self {
+            rungs: ordered,
+            veto: None,
+        })
+    }
+
+    /// Adds the claim-token veto ([`RungKind::ClaimTokens`]). It is not a
+    /// rung: it cannot make a claim decidable, so it never changes what a
+    /// claim no rung can decide yields, and a decline or error from it is
+    /// ignored. Only a FAIL it returns is honoured, so it can turn a false
+    /// acceptance into a rejection and never adds an acceptance.
+    #[cfg(any(test, feature = "composition"))]
+    pub fn with_veto(mut self, veto: LadderRung) -> Result<Self, LadderError> {
+        if veto.kind() != RungKind::ClaimTokens || !veto.verifier().is_deterministic() {
+            return Err(LadderError::KindVerifierMismatch {
+                kind: veto.kind(),
+                instrument: veto.identity().name().as_str().to_owned(),
+                kind_is_deterministic: veto.kind().deterministic(),
+            });
+        }
+        self.veto = Some(veto);
+        Ok(self)
     }
 
     /// The rungs in dispatch order (ascending §14.2 position).
@@ -364,6 +397,15 @@ impl Ladder {
         request: &VerificationRequest,
         deadline: Deadline,
     ) -> Result<LadderDecision, LadderError> {
+        if let Some(veto) = &self.veto
+            && let Ok(record) = veto.verifier().verify(request, deadline)
+            && record.outcome() == gauntlet_domain::Outcome::Fail
+        {
+            return Ok(LadderDecision::Decided {
+                rung: veto.clone(),
+                record,
+            });
+        }
         let mut dispatched_any = false;
         let mut contradictions = Vec::new();
         for rung in &self.rungs {
@@ -410,7 +452,7 @@ impl Ladder {
                 detail: contradictions.join("; "),
             })
         } else {
-            Err(LadderError::NoRungCanDecide {
+            Err(super::LadderError::NoRungCanDecide {
                 detail: format!(
                     "requirement kind {} at locator {}",
                     request.requirement.kind(),
@@ -569,17 +611,26 @@ impl ModelRung {
         claim: &VerificationRequest,
         deadline: Deadline,
         pacing: Option<&ShadowPacing<'_>>,
+        workspace: Option<WorkspaceRef>,
     ) -> Result<VerificationRecordDoc, VerifierError> {
         let invocation_id = self.ids.invocation_id();
         let context = verifier_envelope(claim);
+        let prompt = verifier_prompt(
+            claim,
+            &invocation_id,
+            self.iteration_no,
+            &context.digest().to_string(),
+        );
         let spec = RoleInvocationSpec {
             invocation_id: invocation_id.clone(),
             run_id: claim.run_id.clone(),
             iteration_no: self.iteration_no,
             role: RoleId::Verifier,
-            prompt: VERIFIER_PROMPT.to_owned(),
+            prompt,
             context_envelope: context,
-            workspace: WorkspaceRef::new("verifier-evidence").expect("valid workspace ref"),
+            workspace: workspace.unwrap_or_else(|| {
+                WorkspaceRef::new("verifier-evidence").expect("valid workspace ref")
+            }),
             permissions: PermissionSetRef::new("perm-verify-readonly")
                 .expect("valid permission ref"),
             result_contract_path: ResultContractPath::new(&format!(
@@ -699,7 +750,7 @@ impl Verifier for ModelRung {
         claim: &VerificationRequest,
         deadline: Deadline,
     ) -> Result<VerificationRecord, VerifierError> {
-        let document = self.judge_document(claim, deadline, None)?;
+        let document = self.judge_document(claim, deadline, None, None)?;
         adopt_model_decision(&document, claim, self.iteration_no)
     }
 
@@ -788,13 +839,33 @@ impl ModelShadow {
         }
     }
 
-    /// Judges `claim` at the governed `iteration_no`.
+    /// Judges `claim` at the governed `iteration_no` with no unit workspace
+    /// (the evidence is then not visible to the judge; tests only).
+    #[cfg(test)]
     pub(crate) fn judge(
         &self,
         claim: &VerificationRequest,
         iteration_no: IterationNo,
         deadline: Deadline,
     ) -> ShadowVerdict {
+        self.judge_at(claim, iteration_no, None, deadline)
+    }
+
+    /// Judges `claim` at the governed `iteration_no`. `workspace` is the
+    /// completion's evidence workspace (`<workspace root>/<ref>`): its leaf
+    /// is the workspace ref the judge is dispatched into, so the judge reads
+    /// the unit's own evidence and sources, never an empty directory.
+    pub(crate) fn judge_at(
+        &self,
+        claim: &VerificationRequest,
+        iteration_no: IterationNo,
+        workspace: Option<&std::path::Path>,
+        deadline: Deadline,
+    ) -> ShadowVerdict {
+        let workspace = workspace
+            .and_then(std::path::Path::file_name)
+            .and_then(std::ffi::OsStr::to_str)
+            .and_then(|leaf| WorkspaceRef::new(leaf).ok());
         let rung = ModelRung {
             runner: self.runner.clone(),
             ids: self.ids.clone(),
@@ -817,7 +888,7 @@ impl ModelShadow {
             poll_interval_secs: self.timings.poll_interval_secs,
         };
         let (outcome, detail) = match rung
-            .judge_document(claim, deadline, Some(&pacing))
+            .judge_document(claim, deadline, Some(&pacing), workspace)
             .and_then(|document| {
                 adopt_model_decision(&document, claim, iteration_no)?;
                 // The deciding path's evidence-pointer check (authority.rs
@@ -852,6 +923,8 @@ impl ModelShadow {
                     .as_ref()
                     .map_or_else(|| "unspecified".to_owned(), ToString::to_string),
             ),
+            // The instruction text is per-claim; the stable identity of the
+            // prompt is its fixed heading (the claim rides `input_sha256`).
             prompt_sha256: sha256_hex(VERIFIER_PROMPT.as_bytes()),
             input_sha256: sha256_hex(verifier_envelope(claim).body().as_bytes()),
         }
@@ -939,6 +1012,10 @@ fn collect_error(error: AgentError) -> VerifierError {
 fn verifier_envelope(claim: &VerificationRequest) -> ContextEnvelope {
     use gauntlet_ports::json::JsonValue;
     let body = JsonValue::Object(vec![
+        (
+            "unit_id".to_owned(),
+            JsonValue::Str(claim.unit_id.as_str().to_owned()),
+        ),
         ("claim".to_owned(), JsonValue::Str(claim.claim.clone())),
         (
             "requirement".to_owned(),
@@ -970,6 +1047,128 @@ fn verifier_envelope(claim: &VerificationRequest) -> ContextEnvelope {
     let digest = gauntlet_domain::Digest::new("sha256", &digest_hex)
         .expect("SHA-256 hex satisfies the Digest grammar by construction");
     ContextEnvelope::new(body, digest)
+}
+
+/// The verifier's instructions for ONE dispatch: the claim, its unit, where
+/// the evidence lives, and the exact result document to write.
+///
+/// The cli runner delivers `spec.prompt` verbatim and nothing else about the
+/// claim reaches a model that cannot parse the envelope file, so the prompt
+/// must carry what the strict `role_result@v1` codec demands: every identity
+/// field is pre-filled from the dispatch, and the model supplies only the
+/// outcome and a one-sentence detail. Model output stays untrusted; the
+/// adoption cross-checks are unchanged.
+fn verifier_prompt(
+    claim: &VerificationRequest,
+    invocation_id: &gauntlet_domain::InvocationId,
+    iteration_no: IterationNo,
+    envelope_digest: &str,
+) -> String {
+    use gauntlet_ports::json::JsonValue;
+    let s = |text: &str| JsonValue::Str(text.to_owned());
+    let record = JsonValue::Object(vec![
+        ("verification_ref".to_owned(), s(claim.id.as_str())),
+        ("run_id".to_owned(), s(claim.run_id.as_str())),
+        (
+            "iteration_no".to_owned(),
+            JsonValue::Number(gauntlet_ports::json::JsonNumber::Uint(u64::from(
+                iteration_no.get(),
+            ))),
+        ),
+        ("unit_id".to_owned(), s(claim.unit_id.as_str())),
+        ("claim".to_owned(), s(&claim.claim)),
+        (
+            "requirement".to_owned(),
+            JsonValue::Object(vec![
+                ("kind".to_owned(), s(&claim.requirement.kind().to_string())),
+                (
+                    "locator".to_owned(),
+                    s(&claim.requirement.locator().to_string()),
+                ),
+                (
+                    "producer".to_owned(),
+                    s(&claim.requirement.producer().to_string()),
+                ),
+            ]),
+        ),
+        (
+            "instrument".to_owned(),
+            JsonValue::Object(vec![
+                ("name".to_owned(), s(MODEL_RUNG_NAME)),
+                ("version".to_owned(), s(env!("CARGO_PKG_VERSION"))),
+                ("deterministic".to_owned(), JsonValue::Bool(false)),
+            ]),
+        ),
+        ("evidence_ref".to_owned(), s(&claim.evidence.to_string())),
+        (
+            "produced_at".to_owned(),
+            JsonValue::Number(gauntlet_ports::json::JsonNumber::Uint(0)),
+        ),
+        ("outcome".to_owned(), s("<PASS|FAIL|INCONCLUSIVE>")),
+        ("class".to_owned(), JsonValue::Null),
+        ("detail".to_owned(), s("<one sentence: why>")),
+    ]);
+    let document = JsonValue::Object(vec![
+        ("schema".to_owned(), s("role_result@v1")),
+        ("invocation_id".to_owned(), s(invocation_id.as_str())),
+        ("run_id".to_owned(), s(claim.run_id.as_str())),
+        (
+            "iteration_no".to_owned(),
+            JsonValue::Number(gauntlet_ports::json::JsonNumber::Uint(u64::from(
+                iteration_no.get(),
+            ))),
+        ),
+        ("role".to_owned(), s("verifier")),
+        ("context_envelope_digest".to_owned(), s(envelope_digest)),
+        ("state".to_owned(), s("completed")),
+        ("payload_schema".to_owned(), s(VERIFICATION_RECORD_SCHEMA)),
+        ("payload".to_owned(), record),
+        (
+            "payment".to_owned(),
+            JsonValue::Object(vec![
+                ("input_tokens".to_owned(), uint(0)),
+                ("output_tokens".to_owned(), uint(0)),
+                ("tool_calls".to_owned(), uint(0)),
+                ("wall_seconds".to_owned(), uint(0)),
+                (
+                    "cost_usd".to_owned(),
+                    JsonValue::Number(gauntlet_ports::json::JsonNumber::Float(0.0)),
+                ),
+            ]),
+        ),
+        (
+            "unavailable_evidence".to_owned(),
+            JsonValue::Array(Vec::new()),
+        ),
+        ("errors".to_owned(), JsonValue::Array(Vec::new())),
+    ]);
+    format!(
+        "{VERIFIER_PROMPT}\n\n\
+         UNIT: {unit}\n\
+         CLAIM: {text}\n\
+         REQUIREMENT: kind={kind} producer={producer} locator={locator}\n\
+         EVIDENCE: the file {evidence} relative to the WORKSPACE directory named in this \
+         prompt's header. The WORKSPACE is the unit's own workspace; read it, do not modify it. \
+         If the evidence file does not exist, the outcome is INCONCLUSIVE.\n\n\
+         Read the evidence (and any file in the WORKSPACE it points at) and decide only whether \
+         the claim holds. PASS only if the evidence shows the claim holds, FAIL if it shows the \
+         claim does not hold, INCONCLUSIVE if it cannot decide the claim.\n\n\
+         Write exactly one JSON document to the RESULT-PATH named in this prompt's header, \
+         copying every field below unchanged except `outcome` (one of PASS, FAIL, \
+         INCONCLUSIVE) and `detail` (one sentence). Write nothing else.\n\n\
+         {template}\n",
+        unit = claim.unit_id,
+        text = claim.claim,
+        kind = claim.requirement.kind(),
+        producer = claim.requirement.producer(),
+        locator = claim.requirement.locator(),
+        evidence = claim.evidence,
+        template = document.to_json_text(),
+    )
+}
+
+fn uint(n: u64) -> gauntlet_ports::json::JsonValue {
+    gauntlet_ports::json::JsonValue::Number(gauntlet_ports::json::JsonNumber::Uint(n))
 }
 
 #[cfg(test)]
@@ -1555,6 +1754,259 @@ mod tests {
             self.0.set(self.0.get().max(at.get()));
             Ok(())
         }
+    }
+
+    // ---- the claim-token rung inside the ladder (SEA-Forge#173) -----------
+
+    /// The declared deterministic check, stubbed: always accepts (the
+    /// fixture check's false-acceptance shape).
+    struct AcceptingCheck;
+
+    impl Verifier for AcceptingCheck {
+        fn verify(
+            &self,
+            claim: &VerificationRequest,
+            _deadline: gauntlet_ports::deadline::Deadline,
+        ) -> Result<gauntlet_domain::VerificationRecord, VerifierError> {
+            Ok(gauntlet_domain::VerificationRecord::new(
+                claim.id.clone(),
+                claim.run_id.clone(),
+                claim.unit_id.clone(),
+                gauntlet_domain::EvidenceRef::new(claim.evidence.as_str()).expect("ref"),
+                gauntlet_domain::Outcome::Pass,
+                InstrumentName::new("declared-check").expect("name"),
+            ))
+        }
+        fn is_deterministic(&self) -> bool {
+            true
+        }
+        fn instrument(&self) -> InstrumentIdentity {
+            InstrumentIdentity::new(
+                InstrumentName::new("declared-check").expect("name"),
+                "1".to_owned(),
+            )
+        }
+        fn supports(&self, _requirement: &EvidenceRequirement) -> bool {
+            true
+        }
+    }
+
+    fn veto_ladder(source: Option<&str>) -> Ladder {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "gauntlet-ladder-tokens-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(root.join("src")).expect("src is creatable");
+        // The declared evidence the request points at (`request()`'s locator).
+        std::fs::write(root.join("fixture-report-locator"), "{}").expect("evidence writes");
+        if let Some(source) = source {
+            std::fs::write(root.join("src").join("gadget.rs"), source).expect("source writes");
+        }
+        Ladder::new(vec![LadderRung::new(
+            RungKind::TestReport,
+            Arc::new(AcceptingCheck),
+        )])
+        .expect("the ladder is well formed")
+        .with_veto(LadderRung::new(
+            RungKind::ClaimTokens,
+            Arc::new(crate::verify::claim_tokens::ClaimTokenVerifier::new(root)),
+        ))
+        .expect("the veto is well formed")
+    }
+
+    const MARKER_CLAIM: &str = "the source preserves MARKER_ONE_V1 and adds MARKER_TWO_V1";
+    const BOTH_LIVE: &str = "pub const MARKER_ONE_V1: u8 = 1;\npub const MARKER_TWO_V1: u8 = 2;\n";
+
+    fn decided_by(ladder: &Ladder, claim_text: &str) -> (RungKind, gauntlet_domain::Outcome) {
+        let mut claim = request(EvidenceKind::TestReport);
+        claim.claim = claim_text.to_owned();
+        let super::LadderDecision::Decided { rung, record } =
+            ladder.select_and_verify(&claim, bound()).expect("decided")
+        else {
+            panic!("the claim is decided");
+        };
+        (rung.kind(), record.outcome())
+    }
+
+    #[test]
+    fn the_veto_fails_a_missing_marker_ahead_of_the_declared_check() {
+        // The declared check would accept; the veto decides FAIL first.
+        let ladder = veto_ladder(Some("pub const MARKER_ONE_V1: u8 = 1;\n"));
+        assert_eq!(
+            decided_by(&ladder, MARKER_CLAIM),
+            (RungKind::ClaimTokens, gauntlet_domain::Outcome::Fail)
+        );
+    }
+
+    #[test]
+    fn a_passing_or_declined_veto_leaves_the_declared_check_in_charge() {
+        // Every marker live: the veto stands aside, the declared check decides.
+        let live = veto_ladder(Some(BOTH_LIVE));
+        assert_eq!(
+            decided_by(&live, MARKER_CLAIM),
+            (RungKind::TestReport, gauntlet_domain::Outcome::Pass)
+        );
+        // No source: declined, the declared check decides.
+        let none = veto_ladder(None);
+        assert_eq!(
+            decided_by(&none, MARKER_CLAIM),
+            (RungKind::TestReport, gauntlet_domain::Outcome::Pass)
+        );
+    }
+
+    #[test]
+    fn claims_outside_the_qualified_kind_are_untouched_by_the_veto() {
+        // A missing-looking source cannot veto a claim that names no marker.
+        let ladder = veto_ladder(Some("fn main() {}\n"));
+        assert_eq!(
+            decided_by(&ladder, "the report shows the service is healthy"),
+            (RungKind::TestReport, gauntlet_domain::Outcome::Pass)
+        );
+    }
+
+    #[test]
+    fn the_veto_never_changes_what_an_undecidable_claim_yields() {
+        // No deterministic rung supports the requirement: with or without a
+        // veto the ladder answers NoRungCanDecide, never SupportContradicted.
+        let root = std::env::temp_dir().join(format!("gauntlet-veto-none-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src")).expect("src");
+        let ladder = Ladder::new(vec![LadderRung::new(
+            RungKind::FileDigest,
+            Arc::new(NeverSupports),
+        )])
+        .expect("well formed")
+        .with_veto(LadderRung::new(
+            RungKind::ClaimTokens,
+            Arc::new(crate::verify::claim_tokens::ClaimTokenVerifier::new(root)),
+        ))
+        .expect("the veto is well formed");
+        let mut claim = request(EvidenceKind::TestReport);
+        claim.claim = "the screenshot looks right".to_owned();
+        assert!(matches!(
+            ladder.select_and_verify(&claim, bound()),
+            Err(super::LadderError::NoRungCanDecide { .. })
+        ));
+    }
+
+    struct NeverSupports;
+
+    impl Verifier for NeverSupports {
+        fn verify(
+            &self,
+            _claim: &VerificationRequest,
+            _deadline: gauntlet_ports::deadline::Deadline,
+        ) -> Result<gauntlet_domain::VerificationRecord, VerifierError> {
+            Err(VerifierError::RequirementUnsupported {
+                detail: "never".to_owned(),
+            })
+        }
+        fn is_deterministic(&self) -> bool {
+            true
+        }
+        fn instrument(&self) -> InstrumentIdentity {
+            InstrumentIdentity::new(InstrumentName::new("never").expect("name"), "1".to_owned())
+        }
+        fn supports(&self, _requirement: &EvidenceRequirement) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn an_undecided_claim_still_reaches_the_model_when_no_rung_decides_it() {
+        // Veto declines (no source) and there is no declared check: the
+        // model judgment decides, as before.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "gauntlet-ladder-tokens-model-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::write(root.join("fixture-report-locator"), "{}").expect("evidence writes");
+        #[allow(clippy::arc_with_non_send_sync)]
+        let runner = Arc::new(ScriptedVerifierRunner::new(RungScript::Pass));
+        let model = ModelRung::new(
+            runner.clone(),
+            Arc::new(SeededIds::new()),
+            None,
+            budget(),
+            governed_iteration(),
+        );
+        let ladder = Ladder::new(vec![model.rung()])
+            .expect("well formed")
+            .with_veto(LadderRung::new(
+                RungKind::ClaimTokens,
+                Arc::new(crate::verify::claim_tokens::ClaimTokenVerifier::new(root)),
+            ))
+            .expect("the veto is well formed");
+        let (kind, _) = decided_by(&ladder, MARKER_CLAIM);
+        assert_eq!(kind, RungKind::ModelJudgment);
+        assert_eq!(runner.specs.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_shadow_judge_is_dispatched_into_the_unit_workspace_with_the_full_instructions() {
+        let (judge, runner) = shadow_observed(RungScript::Pass, Arc::new(FixedClock));
+        let claim = request(EvidenceKind::TestReport);
+        let unit_workspace = PathBuf::from("state")
+            .join("workspaces")
+            .join("RUN1.AK-901.000003");
+        let _ = judge.judge_at(&claim, governed_iteration(), Some(&unit_workspace), bound());
+        let specs = runner.specs.borrow();
+        let spec = specs.last().expect("the judge was dispatched");
+        // The judge's workspace is the unit's own, not an empty stand-in.
+        assert_eq!(spec.workspace.as_str(), "RUN1.AK-901.000003");
+        assert_eq!(spec.permissions.as_str(), "perm-verify-readonly");
+        // The prompt carries the unit, the claim, the locator, the schema,
+        // and the dispatch identity the strict codec binds to.
+        let prompt = &spec.prompt;
+        for needle in [
+            claim.unit_id.as_str(),
+            claim.claim.as_str(),
+            claim.evidence.as_str(),
+            "role_result@v1",
+            "verification_record@v1",
+            spec.invocation_id.as_str(),
+            &spec.context_envelope.digest().to_string(),
+        ] {
+            assert!(prompt.contains(needle), "prompt lacks {needle:?}: {prompt}");
+        }
+        // The envelope names the unit too.
+        assert!(
+            spec.context_envelope
+                .body()
+                .contains(claim.unit_id.as_str())
+        );
+        // The pre-filled document is a valid role_result@v1 once the model
+        // supplies outcome and detail: a model that only fills those two
+        // fields produces a document the strict codec accepts.
+        let line = prompt
+            .lines()
+            .find(|l| l.starts_with("{\"schema\":\"role_result@v1\""))
+            .expect("the template line");
+        let filled = line
+            .replace("<PASS|FAIL|INCONCLUSIVE>", "PASS")
+            .replace("<one sentence: why>", "evidence shows it");
+        let parsed = gauntlet_ports::role_result::RoleResult::decode(&filled)
+            .expect("the template decodes once outcome and detail are filled");
+        assert_eq!(parsed.invocation_id(), &spec.invocation_id);
+    }
+
+    #[test]
+    fn without_a_unit_workspace_the_judge_falls_back_to_the_named_stand_in() {
+        let (judge, runner) = shadow_observed(RungScript::Pass, Arc::new(FixedClock));
+        let _ = judge.judge(
+            &request(EvidenceKind::TestReport),
+            governed_iteration(),
+            bound(),
+        );
+        let specs = runner.specs.borrow();
+        assert_eq!(
+            specs.last().expect("dispatched").workspace.as_str(),
+            "verifier-evidence"
+        );
     }
 
     #[test]
