@@ -56,11 +56,14 @@ through to the judgment).
 
 ## Wired as a ladder veto (scoped), end-to-end result
 `verify::claim_tokens::ClaimTokenVerifier` is `RungKind::ClaimTokens` at §14.2 position 0, ahead
-of rungs 1-4, composed in `composed_ladder`. It is a veto only: for a claim that names versioned
-marker tokens over a workspace with Rust sources under `src/`, it decides FAIL when a named marker
-is missing or not live in code. A pass, an unresolved claim, or any claim outside that kind is
-declined at dispatch (`RequirementUnsupported`) and the ladder proceeds unchanged: the declared
-check, then the model judgment. It cannot add an acceptance.
+of rungs 1-4 but is NOT a rung: `Ladder::with_veto`, composed in `composed_ladder`. It is consulted
+before the rungs and only a FAIL it returns is honoured; a decline or error is ignored, so it never
+changes what an undecidable claim yields. For a positive declaration claim (declares/carries/
+preserves/adds, no negation or relation words) that names versioned marker tokens, with the declared
+evidence present and a complete scan of the Rust sources under `src/`, it decides FAIL when a named
+marker is missing or not live in code. Scanner limits (raw strings, char literals, raw identifiers,
+Unicode identifiers, unterminated constructs, size/depth/count caps) all resolve to a decline, never
+a FAIL. A pass or any other claim leaves the declared check, then the judgment, in charge.
 
 Scope statement: this covers the single judgment "does the source declare the versioned marker
 constants the claim names". It does not generalize to other claim kinds, languages or instruments.
@@ -75,7 +78,8 @@ End-to-end, the same 32 planted cases re-run through the composed ladder with th
 
 False acceptances 0 of 22 (was 20 with the declared check alone), false rejections 0 of 10, and
 all 10 truth-PASS cases are still decided by the existing rung. The Haiku shadow judgment on the
-same runs decided 9 of 32 (8 FAIL, 1 PASS, 0 wrong). Tests: the veto decides FAIL ahead of the
+same runs decided 7 of 32 (5 FAIL, 2 PASS, 0 wrong; 10 ERROR from shadow time-outs under
+parallel load, 15 INCONCLUSIVE). Tests: the veto decides FAIL ahead of the
 declared check; a pass or decline falls through to it; out-of-scope claims are untouched; an
 undecided claim still reaches the model when no other rung decides it.
 Caveats: planted truth is agent-authored; the veto reads Rust sources under `src/` only.

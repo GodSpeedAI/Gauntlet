@@ -32,14 +32,14 @@ const MAX_SOURCE_FILES: usize = 64;
 const MAX_SOURCE_BYTES: u64 = 256 * 1024;
 const MAX_SOURCE_DEPTH: usize = 4;
 
-/// The check as a deterministic ladder rung (SEA-Forge#173), anchored at one
-/// evidence workspace. Scope is the qualified claim kind only: a claim that
-/// names versioned marker tokens, over a workspace with Rust sources under
-/// `src/`. Anything else is declined at dispatch
-/// ([`VerifierError::RequirementUnsupported`]), which the ladder treats as
-/// "never decided" and passes to the next rung, so unresolved claims still
-/// reach the model judgment. The rung sits at position 5, behind every
-/// instrument that already decides a requirement kind; it never overrides one.
+/// The check as a deterministic ladder VETO (SEA-Forge#173), anchored at one
+/// evidence workspace. Scope is the qualified claim kind only: a positive
+/// declaration claim that names versioned marker tokens, over a workspace
+/// whose Rust sources under `src/` were scanned completely. It decides only
+/// FAIL (a named marker is missing or not live in code). Everything else is
+/// declined at dispatch, and a veto's refusal is always ignored by the
+/// ladder, so it can turn a false acceptance into a rejection and never adds
+/// an acceptance or changes what an undecidable claim yields.
 pub struct ClaimTokenVerifier {
     root: PathBuf,
 }
@@ -50,36 +50,41 @@ impl ClaimTokenVerifier {
     }
 }
 
-fn collect_sources(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    paths.sort();
-    for path in paths {
-        if out.len() >= MAX_SOURCE_FILES {
-            return;
-        }
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if meta.is_dir() && depth < MAX_SOURCE_DEPTH {
-            collect_sources(&path, depth + 1, out);
-        } else if meta.is_file()
-            && meta.len() <= MAX_SOURCE_BYTES
-            && path.extension().is_some_and(|ext| ext == "rs")
-        {
-            out.push(path);
-        }
-    }
-}
-
-/// The workspace's Rust sources under `src/`, concatenated; `None` when there
-/// are none.
+/// Reads the workspace's Rust sources under `src/`. `None` when there are
+/// none OR the scan was incomplete (depth, file-count, size or read limits):
+/// an incomplete scan must never support a "marker missing" conclusion.
 fn workspace_sources(root: &Path) -> Option<String> {
+    fn walk(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) -> bool {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(entry) => paths.push(entry.path()),
+                Err(_) => return false,
+            }
+        }
+        paths.sort();
+        for path in paths {
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                return false;
+            };
+            if meta.is_dir() {
+                if depth >= MAX_SOURCE_DEPTH || !walk(&path, depth + 1, files) {
+                    return false;
+                }
+            } else if meta.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+                if meta.len() > MAX_SOURCE_BYTES || files.len() >= MAX_SOURCE_FILES {
+                    return false;
+                }
+                files.push(path);
+            }
+        }
+        true
+    }
     let mut files = Vec::new();
-    collect_sources(&root.join("src"), 0, &mut files);
-    if files.is_empty() {
+    if !walk(&root.join("src"), 0, &mut files) || files.is_empty() {
         return None;
     }
     let mut joined = String::new();
@@ -88,6 +93,50 @@ fn workspace_sources(root: &Path) -> Option<String> {
         joined.push('\n');
     }
     Some(joined)
+}
+
+/// Words that make a marker-shaped token part of something other than a
+/// positive declaration claim ("X_V1 is removed", "X_V1 equals 2"). Such
+/// claims are not this check's kind and are declined.
+const NON_DECLARATION_WORDS: &[&str] = &[
+    "not",
+    "no",
+    "never",
+    "without",
+    "absent",
+    "removed",
+    "deleted",
+    "missing",
+    "equals",
+    "equal",
+    "differs",
+    "instead",
+    "unchanged",
+    "except",
+    "nor",
+];
+
+/// Words that state a declaration, at least one of which a qualified claim
+/// must contain.
+const DECLARATION_WORDS: &[&str] = &[
+    "declares",
+    "declare",
+    "declared",
+    "carries",
+    "preserves",
+    "adds",
+    "defines",
+    "contains",
+];
+
+fn is_positive_declaration(claim: &str) -> bool {
+    let lower = claim.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.iter().any(|w| DECLARATION_WORDS.contains(w))
+        && !words.iter().any(|w| NON_DECLARATION_WORDS.contains(w))
 }
 
 impl Verifier for ClaimTokenVerifier {
@@ -99,30 +148,39 @@ impl Verifier for ClaimTokenVerifier {
         let unsupported = |detail: &str| VerifierError::RequirementUnsupported {
             detail: detail.to_owned(),
         };
-        if marker_tokens(&claim.claim).is_empty() {
-            return Err(unsupported("the claim names no versioned marker token"));
+        if marker_tokens(&claim.claim).is_empty() || !is_positive_declaration(&claim.claim) {
+            return Err(unsupported("not a positive marker-declaration claim"));
+        }
+        // The declared evidence must exist (contained under the root); a
+        // veto never speaks for a claim whose evidence is absent.
+        let evidence = Path::new(claim.evidence.as_str());
+        let contained = evidence
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !contained || !self.root.join(evidence).is_file() {
+            return Err(unsupported(
+                "the declared evidence is absent or uncontained",
+            ));
         }
         let Some(sources) = workspace_sources(&self.root) else {
-            return Err(unsupported("the workspace has no Rust source under src/"));
+            return Err(unsupported("no complete Rust source scan under src/"));
         };
-        let outcome = match check_claim_tokens(&claim.claim, Some(&sources)) {
-            TokenVerdict::Fail { .. } => Outcome::Fail,
-            TokenVerdict::Pass => {
-                return Err(unsupported(
-                    "every named marker is live; the veto stands aside",
-                ));
-            }
-            TokenVerdict::Unresolved => return Err(unsupported("the claim is unresolved")),
-        };
-        Ok(VerificationRecord::new(
-            claim.id.clone(),
-            claim.run_id.clone(),
-            claim.unit_id.clone(),
-            EvidenceRef::new(claim.evidence.as_str())
-                .expect("a locator string is a valid ref string"),
-            outcome,
-            InstrumentName::new(CLAIM_TOKENS_NAME).expect("the rung's own name is a plain token"),
-        ))
+        match check_claim_tokens(&claim.claim, Some(&sources)) {
+            TokenVerdict::Fail { .. } => Ok(VerificationRecord::new(
+                claim.id.clone(),
+                claim.run_id.clone(),
+                claim.unit_id.clone(),
+                EvidenceRef::new(claim.evidence.as_str())
+                    .expect("a locator string is a valid ref string"),
+                Outcome::Fail,
+                InstrumentName::new(CLAIM_TOKENS_NAME)
+                    .expect("the rung's own name is a plain token"),
+            )),
+            TokenVerdict::Pass => Err(unsupported(
+                "every named marker is live; the veto stands aside",
+            )),
+            TokenVerdict::Unresolved => Err(unsupported("the claim is unresolved")),
+        }
     }
 
     fn is_deterministic(&self) -> bool {
@@ -136,8 +194,7 @@ impl Verifier for ClaimTokenVerifier {
         )
     }
 
-    /// Claim text is not visible to `supports`, so the rung declares every
-    /// requirement and narrows to its qualified kind at dispatch.
+    /// Claim text is not visible to `supports`; the veto narrows at dispatch.
     fn supports(&self, _requirement: &EvidenceRequirement) -> bool {
         true
     }
@@ -196,104 +253,176 @@ fn is_marker(word: &str) -> bool {
     at > 0 && !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
 }
 
-/// Source text with comments and string-literal contents blanked to spaces
-/// (newlines kept), so a token inside them cannot satisfy a declaration.
-fn code_only(source: &str) -> String {
+/// Source text with comments, string literals (ordinary, byte and raw) and
+/// character literals blanked to spaces (newlines kept), so a token inside
+/// them cannot satisfy a declaration. `None` when the text uses a construct
+/// this scanner cannot read to its end (an unterminated string or comment):
+/// the caller must then decline rather than conclude anything.
+fn code_only(source: &str) -> Option<Vec<char>> {
     #[derive(PartialEq)]
     enum State {
         Code,
         Line,
         Block(u32),
         Str,
+        Raw(usize),
     }
     let chars: Vec<char> = source.chars().collect();
-    let mut out = String::with_capacity(source.len());
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    let blank = |c: char| if c == '\n' { '\n' } else { ' ' };
     let mut state = State::Code;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
         match state {
-            State::Code => match (c, next) {
-                ('/', Some('/')) => {
+            State::Code => {
+                let prev_ident = i > 0 && ident(chars[i - 1]);
+                if c == '/' && next == Some('/') {
                     state = State::Line;
-                    out.push_str("  ");
+                    out.extend([' ', ' ']);
                     i += 2;
                     continue;
                 }
-                ('/', Some('*')) => {
+                if c == '/' && next == Some('*') {
                     state = State::Block(1);
-                    out.push_str("  ");
+                    out.extend([' ', ' ']);
                     i += 2;
                     continue;
                 }
-                ('"', _) => {
+                if c == '"' {
                     state = State::Str;
                     out.push('"');
+                } else if (c == 'r' || (c == 'b' && next == Some('r'))) && !prev_ident {
+                    // r"..", r#".."#, br".." : count the hashes, then the quote.
+                    let mut j = i + usize::from(c == 'b') + 1;
+                    let mut hashes = 0;
+                    while chars.get(j) == Some(&'#') {
+                        hashes += 1;
+                        j += 1;
+                    }
+                    if chars.get(j) == Some(&'"') {
+                        out.extend(std::iter::repeat_n(' ', j + 1 - i));
+                        state = State::Raw(hashes);
+                        i = j + 1;
+                        continue;
+                    }
+                    out.push(c);
+                } else if c == '\'' {
+                    // A character literal ('x', '\n', '"') is blanked whole;
+                    // a lifetime or label ('a, 'static) is left as code.
+                    let literal_end = if next == Some('\\') {
+                        let mut j = i + 2;
+                        while j < chars.len() && chars[j] != '\'' {
+                            j += 1;
+                        }
+                        (j < chars.len()).then_some(j)
+                    } else if chars.get(i + 2) == Some(&'\'') {
+                        Some(i + 2)
+                    } else {
+                        None
+                    };
+                    if let Some(end) = literal_end {
+                        out.extend(std::iter::repeat_n(' ', end + 1 - i));
+                        i = end + 1;
+                        continue;
+                    }
+                    out.push(c);
+                } else {
+                    out.push(c);
                 }
-                _ => out.push(c),
-            },
+            }
             State::Line => {
                 if c == '\n' {
                     state = State::Code;
-                    out.push('\n');
-                } else {
-                    out.push(' ');
                 }
+                out.push(blank(c));
             }
-            State::Block(depth) => match (c, next) {
-                ('/', Some('*')) => {
+            State::Block(depth) => {
+                if c == '/' && next == Some('*') {
                     state = State::Block(depth + 1);
-                    out.push_str("  ");
+                    out.extend([' ', ' ']);
                     i += 2;
                     continue;
                 }
-                ('*', Some('/')) => {
+                if c == '*' && next == Some('/') {
                     state = if depth == 1 {
                         State::Code
                     } else {
                         State::Block(depth - 1)
                     };
-                    out.push_str("  ");
+                    out.extend([' ', ' ']);
                     i += 2;
                     continue;
                 }
-                _ => out.push(if c == '\n' { '\n' } else { ' ' }),
-            },
-            State::Str => match (c, next) {
-                ('\\', Some(_)) => {
-                    out.push_str("  ");
+                out.push(blank(c));
+            }
+            State::Str => {
+                if c == '\\' && next.is_some() {
+                    out.extend([' ', ' ']);
                     i += 2;
                     continue;
                 }
-                ('"', _) => {
+                if c == '"' {
                     state = State::Code;
                     out.push('"');
+                } else {
+                    out.push(blank(c));
                 }
-                _ => out.push(if c == '\n' { '\n' } else { ' ' }),
-            },
+            }
+            State::Raw(hashes) => {
+                let closes = c == '"' && (1..=hashes).all(|k| chars.get(i + k) == Some(&'#'));
+                if closes {
+                    out.extend(std::iter::repeat_n(' ', hashes + 1));
+                    state = State::Code;
+                    i += hashes + 1;
+                    continue;
+                }
+                out.push(blank(c));
+            }
         }
         i += 1;
     }
-    out
+    // A string or block comment still open at the end: unreadable.
+    matches!(state, State::Code | State::Line).then_some(out)
 }
 
-/// Whether `code` declares `const <token>` as whole words.
-fn declares_const(code: &str, token: &str) -> bool {
-    let bytes = code.as_bytes();
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let mut from = 0;
-    while let Some(found) = code[from..].find(token) {
-        let start = from + found;
-        let end = start + token.len();
-        from = start + 1;
-        if (start > 0 && word(bytes[start - 1])) || (end < bytes.len() && word(bytes[end])) {
+/// Whether `code` declares `const <token>` (optionally as the raw identifier
+/// `r#<token>`) with whole-identifier boundaries on both sides.
+fn declares_const(code: &[char], token: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let needle: Vec<char> = token.chars().collect();
+    let mut at = 0;
+    while at + needle.len() <= code.len() {
+        if code[at..at + needle.len()] != needle[..] {
+            at += 1;
             continue;
         }
-        let before = code[..start].trim_end();
-        if let Some(rest) = before.strip_suffix("const")
-            && !rest.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-            && code[..start].ends_with(|c: char| c.is_whitespace())
+        let start = at;
+        let end = at + needle.len();
+        at += 1;
+        if code.get(end).is_some_and(|c| ident(*c)) {
+            continue;
+        }
+        let mut head = start;
+        let raw = head >= 2 && code[head - 2] == 'r' && code[head - 1] == '#';
+        if raw {
+            head -= 2;
+        } else if head > 0 && ident(code[head - 1]) {
+            continue;
+        }
+        let mut gap = head;
+        while gap > 0 && code[gap - 1].is_whitespace() {
+            gap -= 1;
+        }
+        if gap == head {
+            continue;
+        }
+        let keyword: Vec<char> = "const".chars().collect();
+        if gap >= keyword.len()
+            && code[gap - keyword.len()..gap] == keyword[..]
+            && (gap == keyword.len() || !ident(code[gap - keyword.len() - 1]))
         {
             return true;
         }
@@ -311,7 +440,9 @@ pub fn check_claim_tokens(claim: &str, artifact: Option<&str>) -> TokenVerdict {
     if tokens.is_empty() {
         return TokenVerdict::Unresolved;
     }
-    let code = code_only(artifact);
+    let Some(code) = code_only(artifact) else {
+        return TokenVerdict::Unresolved;
+    };
     let missing: Vec<String> = tokens
         .into_iter()
         .filter(|token| !declares_const(&code, token))
@@ -462,6 +593,7 @@ mod tests {
             NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         ));
         std::fs::create_dir_all(&root).expect("the scratch workspace is creatable");
+        std::fs::write(root.join("report-locator"), "{}").expect("evidence writes");
         if let Some(source) = source {
             std::fs::create_dir_all(root.join("src")).expect("src is creatable");
             std::fs::write(root.join("src").join("gadget.rs"), source).expect("source writes");
@@ -525,6 +657,86 @@ mod tests {
         let empty = ClaimTokenVerifier::new(workspace_with(None));
         assert!(matches!(
             empty.verify(&request_for(CLAIM), bound()),
+            Err(VerifierError::RequirementUnsupported { .. })
+        ));
+    }
+
+    // ---- soundness of the veto (review findings become cases) -------------
+
+    fn fails(source: &str) -> bool {
+        matches!(
+            check_claim_tokens("the source declares X_V1", Some(source)),
+            TokenVerdict::Fail { .. }
+        )
+    }
+
+    fn passes(source: &str) -> bool {
+        check_claim_tokens("the source declares X_V1", Some(source)) == TokenVerdict::Pass
+    }
+
+    #[test]
+    fn raw_strings_and_char_literals_do_not_confuse_the_scan() {
+        let hash = '#';
+        let raw = format!("const D: &str = r{hash}\"\" const X_V1: u8 = 0; \"{hash};");
+        assert!(fails(&raw), "a declaration inside a raw string is not live");
+        let quote = "const C: char = '\"'; const X_V1: u8 = 0;";
+        assert!(
+            passes(quote),
+            "a quote char literal must not hide a real declaration"
+        );
+        assert!(passes("fn f<'a>(x: &'a str) {} const X_V1: u8 = 0;"));
+    }
+
+    #[test]
+    fn identifiers_compare_whole_including_raw_and_unicode() {
+        let raw_ident = format!("const r{}X_V1: u8 = 0;", '#');
+        assert!(passes(&raw_ident));
+        assert!(fails("const X_V1\u{e9}: u8 = 0;"));
+        assert!(fails("const X_V1x: u8 = 0;"));
+    }
+
+    #[test]
+    fn an_unterminated_construct_is_unresolved_not_a_failure() {
+        let open_block = format!("{}* const X_V1: u8 = 0;", '/');
+        assert_eq!(
+            check_claim_tokens("the source declares X_V1", Some(&open_block)),
+            TokenVerdict::Unresolved
+        );
+    }
+
+    #[test]
+    fn the_veto_declines_claims_that_are_not_positive_declarations() {
+        let rung = ClaimTokenVerifier::new(workspace_with(Some("fn main() {}\n")));
+        for claim in [
+            "the source no longer declares X_V1",
+            "X_V1 is removed from the source",
+            "the source declares X_V1 equal to 2",
+            "X_V1 is mentioned in the notes",
+        ] {
+            assert!(
+                matches!(
+                    rung.verify(&request_for(claim), bound()),
+                    Err(VerifierError::RequirementUnsupported { .. })
+                ),
+                "{claim:?} must be declined"
+            );
+        }
+    }
+
+    #[test]
+    fn the_veto_declines_when_evidence_is_absent_or_the_scan_is_incomplete() {
+        let root = workspace_with(Some("fn main() {}\n"));
+        std::fs::remove_file(root.join("report-locator")).expect("remove evidence");
+        assert!(matches!(
+            ClaimTokenVerifier::new(root).verify(&request_for(CLAIM), bound()),
+            Err(VerifierError::RequirementUnsupported { .. })
+        ));
+        // An oversize source file makes the scan incomplete: no FAIL from it.
+        let big = workspace_with(Some("fn main() {}\n"));
+        let filler = "x".repeat(usize::try_from(MAX_SOURCE_BYTES).expect("fits") + 1);
+        std::fs::write(big.join("src").join("big.rs"), filler).expect("write");
+        assert!(matches!(
+            ClaimTokenVerifier::new(big).verify(&request_for(CLAIM), bound()),
             Err(VerifierError::RequirementUnsupported { .. })
         ));
     }

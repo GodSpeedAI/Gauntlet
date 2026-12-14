@@ -17,7 +17,12 @@ rc=$?
 role=$(sed -n 's/^ROLE: //p' "$prompt" | head -n 1)
 if [ "$role" = builder ] && [ "$variant" != null ]; then
   v=$(printf '%s' "$variant" | tr -d '"')
-  mkdir -p "$workspace/src"
-  cp "$dir/variants/$v" "$workspace/src/gadget.rs"
+  if ! mkdir -p "$workspace/src" || ! cp "$dir/variants/$v" "$workspace/src/gadget.rs"; then
+    # The planted variant could not be installed: the baseline's completed
+    # result no longer describes the workspace, so invalidate it and fail.
+    rm -f "$result"
+    echo "child-planted: could not install variant $v" >&2
+    exit 1
+  fi
 fi
 exit $rc

@@ -311,6 +311,9 @@ impl std::error::Error for LadderError {}
 #[derive(Clone)]
 pub struct Ladder {
     rungs: Vec<LadderRung>,
+    /// The optional claim-token veto (SEA-Forge#173): consulted before the
+    /// rungs, honoured only when it decides FAIL, ignored otherwise.
+    veto: Option<LadderRung>,
 }
 
 impl Ladder {
@@ -345,7 +348,28 @@ impl Ladder {
                 });
             }
         }
-        Ok(Self { rungs: ordered })
+        Ok(Self {
+            rungs: ordered,
+            veto: None,
+        })
+    }
+
+    /// Adds the claim-token veto ([`RungKind::ClaimTokens`]). It is not a
+    /// rung: it cannot make a claim decidable, so it never changes what a
+    /// claim no rung can decide yields, and a decline or error from it is
+    /// ignored. Only a FAIL it returns is honoured, so it can turn a false
+    /// acceptance into a rejection and never adds an acceptance.
+    #[cfg(any(test, feature = "composition"))]
+    pub fn with_veto(mut self, veto: LadderRung) -> Result<Self, LadderError> {
+        if veto.kind() != RungKind::ClaimTokens || !veto.verifier().is_deterministic() {
+            return Err(LadderError::KindVerifierMismatch {
+                kind: veto.kind(),
+                instrument: veto.identity().name().as_str().to_owned(),
+                kind_is_deterministic: veto.kind().deterministic(),
+            });
+        }
+        self.veto = Some(veto);
+        Ok(self)
     }
 
     /// The rungs in dispatch order (ascending §14.2 position).
@@ -373,6 +397,15 @@ impl Ladder {
         request: &VerificationRequest,
         deadline: Deadline,
     ) -> Result<LadderDecision, LadderError> {
+        if let Some(veto) = &self.veto
+            && let Ok(record) = veto.verifier().verify(request, deadline)
+            && record.outcome() == gauntlet_domain::Outcome::Fail
+        {
+            return Ok(LadderDecision::Decided {
+                rung: veto.clone(),
+                record,
+            });
+        }
         let mut dispatched_any = false;
         let mut contradictions = Vec::new();
         for rung in &self.rungs {
@@ -419,7 +452,7 @@ impl Ladder {
                 detail: contradictions.join("; "),
             })
         } else {
-            Err(LadderError::NoRungCanDecide {
+            Err(super::LadderError::NoRungCanDecide {
                 detail: format!(
                     "requirement kind {} at locator {}",
                     request.requirement.kind(),
@@ -1766,17 +1799,21 @@ mod tests {
             NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         ));
         std::fs::create_dir_all(root.join("src")).expect("src is creatable");
+        // The declared evidence the request points at (`request()`'s locator).
+        std::fs::write(root.join("fixture-report-locator"), "{}").expect("evidence writes");
         if let Some(source) = source {
             std::fs::write(root.join("src").join("gadget.rs"), source).expect("source writes");
         }
-        Ladder::new(vec![
-            LadderRung::new(
-                RungKind::ClaimTokens,
-                Arc::new(crate::verify::claim_tokens::ClaimTokenVerifier::new(root)),
-            ),
-            LadderRung::new(RungKind::TestReport, Arc::new(AcceptingCheck)),
-        ])
+        Ladder::new(vec![LadderRung::new(
+            RungKind::TestReport,
+            Arc::new(AcceptingCheck),
+        )])
         .expect("the ladder is well formed")
+        .with_veto(LadderRung::new(
+            RungKind::ClaimTokens,
+            Arc::new(crate::verify::claim_tokens::ClaimTokenVerifier::new(root)),
+        ))
+        .expect("the veto is well formed")
     }
 
     const MARKER_CLAIM: &str = "the source preserves MARKER_ONE_V1 and adds MARKER_TWO_V1";
@@ -1830,6 +1867,53 @@ mod tests {
     }
 
     #[test]
+    fn the_veto_never_changes_what_an_undecidable_claim_yields() {
+        // No deterministic rung supports the requirement: with or without a
+        // veto the ladder answers NoRungCanDecide, never SupportContradicted.
+        let root = std::env::temp_dir().join(format!("gauntlet-veto-none-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src")).expect("src");
+        let ladder = Ladder::new(vec![LadderRung::new(
+            RungKind::FileDigest,
+            Arc::new(NeverSupports),
+        )])
+        .expect("well formed")
+        .with_veto(LadderRung::new(
+            RungKind::ClaimTokens,
+            Arc::new(crate::verify::claim_tokens::ClaimTokenVerifier::new(root)),
+        ))
+        .expect("the veto is well formed");
+        let mut claim = request(EvidenceKind::TestReport);
+        claim.claim = "the screenshot looks right".to_owned();
+        assert!(matches!(
+            ladder.select_and_verify(&claim, bound()),
+            Err(super::LadderError::NoRungCanDecide { .. })
+        ));
+    }
+
+    struct NeverSupports;
+
+    impl Verifier for NeverSupports {
+        fn verify(
+            &self,
+            _claim: &VerificationRequest,
+            _deadline: gauntlet_ports::deadline::Deadline,
+        ) -> Result<gauntlet_domain::VerificationRecord, VerifierError> {
+            Err(VerifierError::RequirementUnsupported {
+                detail: "never".to_owned(),
+            })
+        }
+        fn is_deterministic(&self) -> bool {
+            true
+        }
+        fn instrument(&self) -> InstrumentIdentity {
+            InstrumentIdentity::new(InstrumentName::new("never").expect("name"), "1".to_owned())
+        }
+        fn supports(&self, _requirement: &EvidenceRequirement) -> bool {
+            false
+        }
+    }
+
+    #[test]
     fn an_undecided_claim_still_reaches_the_model_when_no_rung_decides_it() {
         // Veto declines (no source) and there is no declared check: the
         // model judgment decides, as before.
@@ -1840,6 +1924,7 @@ mod tests {
             NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         ));
         std::fs::create_dir_all(&root).expect("root");
+        std::fs::write(root.join("fixture-report-locator"), "{}").expect("evidence writes");
         #[allow(clippy::arc_with_non_send_sync)]
         let runner = Arc::new(ScriptedVerifierRunner::new(RungScript::Pass));
         let model = ModelRung::new(
@@ -1849,14 +1934,13 @@ mod tests {
             budget(),
             governed_iteration(),
         );
-        let ladder = Ladder::new(vec![
-            LadderRung::new(
+        let ladder = Ladder::new(vec![model.rung()])
+            .expect("well formed")
+            .with_veto(LadderRung::new(
                 RungKind::ClaimTokens,
                 Arc::new(crate::verify::claim_tokens::ClaimTokenVerifier::new(root)),
-            ),
-            model.rung(),
-        ])
-        .expect("well formed");
+            ))
+            .expect("the veto is well formed");
         let (kind, _) = decided_by(&ladder, MARKER_CLAIM);
         assert_eq!(kind, RungKind::ModelJudgment);
         assert_eq!(runner.specs.borrow().len(), 1);
